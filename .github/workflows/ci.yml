@@ -1,0 +1,62 @@
+name: CI
+
+# Formatting, lints and tests on every push and pull request, plus a build of the library
+# for a bare-metal target to keep it no_std. All jobs run on the self-hosted runner on the
+# root server (label "hessis", its own Docker daemon via dind), so the private repository
+# uses no Actions minutes.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    # Only docs changed (Markdown, docs/, licence, issue templates)? Then the test steps are
+    # skipped; GitHub counts skipped required checks as passed. Tags always run everything.
+    runs-on: [self-hosted, hessis]
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          code=true
+          if [ "$GITHUB_REF_TYPE" != tag ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git diff --name-only "$BASE" HEAD | grep -qvE '\.md$|^docs/|^LICENSE$|^\.github/ISSUE_TEMPLATE/' || code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: [self-hosted, hessis]
+    # Registry and build output live in volumes of the runner's Docker daemon, outside the
+    # workspace: the container runs as root and the next checkout would fail otherwise.
+    container:
+      image: rust:1
+      volumes:
+        - spoolstation-ci-registry:/usr/local/cargo/registry
+        - spoolstation-ci-target:/cargo-target
+    env:
+      CARGO_TARGET_DIR: /cargo-target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup component add rustfmt clippy
+      - run: rustup target add riscv32imac-unknown-none-elf
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --lib -p openprinttag --target riscv32imac-unknown-none-elf
