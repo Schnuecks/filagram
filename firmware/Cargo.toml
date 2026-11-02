@@ -1,0 +1,25 @@
+[package]
+name = "spoolstation-firmware"
+version = "0.1.0"
+description = "Firmware of the spool station (ESP32-S3)"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "spoolstation"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+esp-backtrace = { version = "0.20", features = ["esp32s3", "panic-handler", "println"] }
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
+esp-hal = { version = "1.2", features = ["esp32s3"] }
+esp-println = { version = "0.18", features = ["esp32s3", "auto"] }
+nau7802 = { path = "../crates/nau7802" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = 2

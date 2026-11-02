@@ -7,7 +7,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "firmware/*"]
     tags: ["v*"]
   pull_request:
 
@@ -60,3 +60,44 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --lib -p openprinttag --target riscv32imac-unknown-none-elf
+
+  firmware:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: [self-hosted, hessis]
+    # The Xtensa toolchain of the ESP32-S3 comes with this image. It runs as root like the
+    # test job and keeps its output outside the workspace, for the same reason.
+    container:
+      image: espressif/idf-rust:esp32s3_1.95.0.0
+      options: --user root
+      volumes:
+        - spoolstation-ci-fw-registry:/home/esp/.cargo/registry
+        - spoolstation-ci-fw-target:/cargo-target
+    env:
+      HOME: /home/esp
+      RUSTUP_HOME: /home/esp/.rustup
+      CARGO_HOME: /home/esp/.cargo
+      CARGO_TARGET_DIR: /cargo-target
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Build
+        run: |
+          export PATH="/home/esp/.cargo/bin:$PATH"
+          . /home/esp/export-esp.sh
+          cargo build --locked --release
+      # One file to flash at offset 0, including the bootloader and partition table
+      - name: Create flash image
+        run: |
+          /home/esp/.cargo/bin/espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 16mb \
+            /cargo-target/xtensa-esp32s3-none-elf/release/spoolstation "$GITHUB_WORKSPACE/spoolstation-esp32s3.bin"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spoolstation-esp32s3
+          path: spoolstation-esp32s3.bin
+          retention-days: 14
+      # The image was written as root; the next checkout runs as the runner user
+      - if: always()
+        run: rm -f "$GITHUB_WORKSPACE/spoolstation-esp32s3.bin"

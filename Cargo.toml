@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/openprinttag"]
+members = ["crates/openprinttag", "crates/nau7802"]
+exclude = ["firmware"]
 
 [workspace.package]
 edition = "2024"

@@ -1,0 +1,10 @@
+[package]
+name = "nau7802"
+version = "0.1.0"
+description = "Driver for the NAU7802 load cell ADC (no_std, embedded-hal)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+embedded-hal = "1"
