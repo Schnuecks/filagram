@@ -60,6 +60,9 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --lib -p openprinttag --target riscv32imac-unknown-none-elf
+      # This job runs as root; hand the workspace back for the next checkout as the runner user
+      - if: always()
+        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   firmware:
     needs: changes
@@ -98,9 +101,11 @@ jobs:
           name: spoolstation-esp32s3
           path: spoolstation-esp32s3.bin
           retention-days: 14
-      # The image was written as root; the next checkout runs as the runner user
       - if: always()
         run: rm -f "$GITHUB_WORKSPACE/spoolstation-esp32s3.bin"
+      # This job runs as root; hand the workspace back for the next checkout as the runner user
+      - if: always()
+        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   models:
     needs: changes
@@ -128,4 +133,7 @@ jobs:
           retention-days: 14
       - if: always()
         run: rm -rf models
+      # This job runs as root; hand the workspace back for the next checkout as the runner user
+      - if: always()
+        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
