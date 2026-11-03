@@ -16,6 +16,7 @@ const REG_CTRL1: u8 = 0x01;
 const REG_CTRL2: u8 = 0x02;
 const REG_ADCO_B2: u8 = 0x12;
 const REG_ADC: u8 = 0x15;
+const REG_PGA: u8 = 0x1b;
 const REG_PGA_PWR: u8 = 0x1c;
 const REG_REVISION: u8 = 0x1f;
 
@@ -33,6 +34,11 @@ const CTRL1_3V0_GAIN_128: u8 = (0b101 << 3) | 0b111;
 const CALS: u8 = 1 << 2;
 const CAL_ERR: u8 = 1 << 3;
 const CRS_MASK: u8 = 0b111 << 4; // 0 = 10 SPS
+// CTRL1
+const GAIN_MASK: u8 = 0b111;
+const VLDO_MASK: u8 = 0b111 << 3;
+// PGA
+const PGA_INV: u8 = 1 << 3;
 // ADC: turn the clock chopper off, as the power-on sequence in the datasheet asks for
 const ADC_CLK_CHP_OFF: u8 = 0b11 << 4;
 // PGA_PWR: decoupling capacitor on channel 2, which stays unused
@@ -112,6 +118,30 @@ impl<I2C: I2c> Nau7802<I2C> {
             delay.delay_ms(POLL_INTERVAL_MS);
             waited += POLL_INTERVAL_MS;
         }
+    }
+
+    /// Gain as its register code: 0 = x1, 1 = x2, ... 7 = x128. Calibrate again afterwards.
+    pub fn set_gain_code(&mut self, code: u8) -> Result<(), Error<I2C::Error>> {
+        let ctrl1 = self.read(REG_CTRL1)? & !GAIN_MASK;
+        Ok(self.write(REG_CTRL1, ctrl1 | (code & GAIN_MASK))?)
+    }
+
+    /// Supply voltage as its register code: 0b100 = 3.3 V, 0b101 = 3.0 V, 0b110 = 2.7 V, 0b111 = 2.4 V.
+    pub fn set_ldo_code(&mut self, code: u8) -> Result<(), Error<I2C::Error>> {
+        let ctrl1 = self.read(REG_CTRL1)? & !VLDO_MASK;
+        Ok(self.write(REG_CTRL1, ctrl1 | ((code & 0b111) << 3))?)
+    }
+
+    /// Swaps the input polarity inside the chip. A real input signal changes sign, the
+    /// chip's own offset does not, which tells the two apart.
+    pub fn set_input_inverted(&mut self, inverted: bool) -> Result<(), Error<I2C::Error>> {
+        let pga = self.read(REG_PGA)?;
+        Ok(self.write(REG_PGA, if inverted { pga | PGA_INV } else { pga & !PGA_INV })?)
+    }
+
+    /// Raw register access for diagnostics.
+    pub fn read_register(&mut self, reg: u8) -> Result<u8, Error<I2C::Error>> {
+        Ok(self.read(reg)?)
     }
 
     /// Silicon revision; the low nibble is 0xF on known chips.
@@ -249,6 +279,20 @@ mod tests {
         let mut chip = FakeChip::new();
         chip.ready_after_polls = u32::MAX;
         assert_eq!(Nau7802::new(chip).init(&mut NoDelay), Err(Error::PowerUpTimeout));
+    }
+
+    #[test]
+    fn settings_only_touch_their_own_bits() {
+        let mut adc = Nau7802::new(FakeChip::new());
+        adc.init(&mut NoDelay).unwrap();
+        adc.set_gain_code(0).unwrap();
+        assert_eq!(adc.read_register(REG_CTRL1), Ok(0b101 << 3));
+        adc.set_ldo_code(0b111).unwrap();
+        assert_eq!(adc.read_register(REG_CTRL1), Ok(0b111 << 3));
+        adc.set_input_inverted(true).unwrap();
+        assert_eq!(adc.read_register(REG_PGA), Ok(PGA_INV));
+        adc.set_input_inverted(false).unwrap();
+        assert_eq!(adc.read_register(REG_PGA), Ok(0));
     }
 
     #[test]
