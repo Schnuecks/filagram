@@ -101,3 +101,31 @@ jobs:
       # The image was written as root; the next checkout runs as the runner user
       - if: always()
         run: rm -f "$GITHUB_WORKSPACE/spoolstation-esp32s3.bin"
+
+  models:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: [self-hosted, hessis]
+    container:
+      image: openscad/openscad:2021.01
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Render
+        run: |
+          mkdir -p models
+          for clearance in 0.10 0.15 0.20; do
+            openscad -D 'part="fit"' -D "clearance=$clearance" -o "models/fit-$clearance.stl" hardware/holder.scad
+          done
+          openscad -D 'part="base"' -o models/base.stl hardware/holder.scad
+          openscad -D 'part="top"' -o models/top.stl hardware/holder.scad
+          for p in base top; do
+            xvfb-run -a openscad -D "part=\"$p\"" --imgsize=900,700 --viewall --autocenter -o "models/$p.png" hardware/holder.scad || true
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: holder-models
+          path: models
+          retention-days: 14
+      - if: always()
+        run: rm -rf models
+
