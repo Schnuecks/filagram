@@ -58,8 +58,8 @@ module base() {
 module top() {
     neck = gap + 3;
     total = socket_len + stop;
-    // Platform centre sits above the middle of the cell, measured from the free end
-    centre_x = cell_len / 2;
+    // Platform centre sits above the middle of the cell; the free end rests against x = stop
+    centre_x = stop + cell_len / 2;
     difference() {
         translate([centre_x, 0, 0]) cylinder(d = disc_d, h = disc_t, $fn = 180);
         // Shallow ring that marks the centre for a 52 mm spool hole
