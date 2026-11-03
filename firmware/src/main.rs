@@ -1,12 +1,7 @@
-//! Scale diagnostics: finds the NAU7802 and repeats a set of measurements over USB.
+//! Scale: prints the weight in grams over USB.
 //!
-//! Wiring: SDA on GPIO 8, SCL on GPIO 9, VIN on 3V3. Leave the load cell unloaded. The set
-//! repeats, so it does not matter when the serial console connects.
-//!
-//! - gain: a real input doubles with each gain step.
-//! - polarity: swapping the inputs inside the chip flips a real signal, not the chip's offset.
-//! - supply: a powered bridge scales with the ADC reference, so its reading stays the same at
-//!   any supply voltage. An input that is not fed from the supply changes with it.
+//! Wiring: SDA on GPIO 8, SCL on GPIO 9, VIN on 3V3. Keep the scale empty during start, the
+//! weight at that moment becomes zero. Press RST to set zero again.
 
 #![no_std]
 #![no_main]
@@ -21,12 +16,13 @@ use nau7802::{ADDRESS, Nau7802};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-const SETTLE_SAMPLES: usize = 5;
-const SAMPLES: usize = 20;
-const LDO_3V0: u8 = 0b101;
-const LDO_2V7: u8 = 0b110;
-const LDO_2V4: u8 = 0b111;
-const GAIN_128: u8 = 7;
+/// ADC counts per gram, measured with 177 g and 732 g on the holder. Specific to one load cell.
+const COUNTS_PER_GRAM: f32 = 430.6;
+/// Samples per printed line; about one second at 10 samples per second.
+const SAMPLES: usize = 10;
+const TARE_SAMPLES: usize = 20;
+/// Close to the end of the 24-bit range means an open or wrongly wired load cell.
+const SATURATED: i32 = 8_000_000;
 
 /// `println!` with a carriage return, so serial consoles start each line at the left.
 macro_rules! line {
@@ -35,8 +31,6 @@ macro_rules! line {
         print!("\r\n");
     }};
 }
-
-type Adc<'a> = Nau7802<I2c<'a, esp_hal::Blocking>>;
 
 #[main]
 fn main() -> ! {
@@ -53,68 +47,48 @@ fn main() -> ! {
     }
 
     let mut adc = Nau7802::new(i2c);
-    let mut round = 0u32;
+    while let Err(e) = adc.init(&mut delay) {
+        line!("nau7802: setup failed: {:?}", e);
+        delay.delay_millis(1000);
+    }
+
+    let (tare, _) = read_average(&mut adc, &mut delay, TARE_SAMPLES);
+    line!("scale ready, zero point {}", tare);
+
     loop {
-        round += 1;
-        line!("--- round {} (leave the load cell unloaded) ---", round);
-        if let Err(e) = adc.init(&mut delay) {
-            line!("setup failed: {:?}", e);
-            delay.delay_millis(1000);
-            continue;
-        }
-        print_registers(&mut adc);
-
-        for (code, gain) in [(7u8, 128), (6, 64), (5, 32), (4, 16)] {
-            let _ = adc.set_gain_code(code);
-            let value = measure(&mut adc, &mut delay);
-            line!("gain x{}: {}", gain, value);
-        }
-        let _ = adc.set_gain_code(GAIN_128);
-
-        let normal = measure(&mut adc, &mut delay);
-        let _ = adc.set_input_inverted(true);
-        let inverted = measure(&mut adc, &mut delay);
-        let _ = adc.set_input_inverted(false);
-        line!("polarity: normal {} inverted {} signal {} offset {}", normal, inverted, (normal - inverted) / 2, (normal + inverted) / 2);
-
-        for (code, name) in [(LDO_3V0, "3.0"), (LDO_2V7, "2.7"), (LDO_2V4, "2.4")] {
-            let _ = adc.set_ldo_code(code);
-            delay.delay_millis(100);
-            let value = measure(&mut adc, &mut delay);
-            line!("supply {} V: {}", name, value);
-        }
-        line!("--- end of round {} ---", round);
-    }
-}
-
-fn print_registers(adc: &mut Adc<'_>) {
-    for (name, reg) in [("PU_CTRL", 0x00), ("CTRL1", 0x01), ("CTRL2", 0x02), ("ADC", 0x15), ("PGA", 0x1b), ("PGA_PWR", 0x1c), ("REV", 0x1f)] {
-        match adc.read_register(reg) {
-            Ok(value) => line!("{} = 0x{:02x}", name, value),
-            Err(e) => line!("{} read failed: {:?}", name, e),
+        let (raw, noise) = read_average(&mut adc, &mut delay, SAMPLES);
+        if raw.abs() > SATURATED {
+            line!("raw={} OUT OF RANGE, check the load cell wires on E+ E- A+ A-", raw);
+        } else {
+            let grams = (raw - tare) as f32 / COUNTS_PER_GRAM;
+            line!("{:.1} g  (raw={} noise={})", grams, raw, noise);
         }
     }
 }
 
-/// Calibrates after a settings change, drops the first conversions and averages the rest.
-fn measure(adc: &mut Adc<'_>, delay: &mut Delay) -> i32 {
-    if let Err(e) = adc.calibrate(delay) {
-        line!("calibration failed: {:?}", e);
-    }
+/// Average over `count` conversions and the spread between the lowest and highest one.
+fn read_average(adc: &mut Nau7802<I2c<'_, esp_hal::Blocking>>, delay: &mut Delay, count: usize) -> (i32, i32) {
     let mut sum = 0i64;
+    let mut min = i32::MAX;
+    let mut max = i32::MIN;
     let mut got = 0;
-    while got < SETTLE_SAMPLES + SAMPLES {
+    while got < count {
         match adc.data_ready() {
-            Ok(true) => {
-                if let Ok(value) = adc.read_raw() {
-                    if got >= SETTLE_SAMPLES {
-                        sum += i64::from(value);
-                    }
+            Ok(true) => match adc.read_raw() {
+                Ok(value) => {
+                    sum += i64::from(value);
+                    min = min.min(value);
+                    max = max.max(value);
                     got += 1;
                 }
+                Err(e) => line!("nau7802: read failed: {:?}", e),
+            },
+            Ok(false) => delay.delay_millis(5),
+            Err(e) => {
+                line!("nau7802: status failed: {:?}", e);
+                delay.delay_millis(1000);
             }
-            _ => delay.delay_millis(5),
         }
     }
-    (sum / SAMPLES as i64) as i32
+    ((sum / count as i64) as i32, max - min)
 }
