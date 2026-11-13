@@ -1,7 +1,8 @@
 //! Scale: prints the weight in grams over USB, read from an M5Stack Unit Mini Scales (U177).
 //!
 //! Wiring with the Grove cable: black GND, red 5V, white SDA on GPIO 8, yellow SCL on
-//! GPIO 9. The unit runs on 5 V, its I2C lines on 3.3 V, so they connect directly to the
+//! GPIO 9; the other order is found too. The unit runs on 5 V, its I2C lines on 3.3 V, so they
+//! connect directly to the
 //! ESP32-S3. Keep the scale empty during start, the weight at that moment becomes zero.
 //! Press RST on the board or the button on the unit to set zero again.
 
@@ -10,6 +11,7 @@
 
 use esp_backtrace as _;
 use esp_hal::delay::Delay;
+use esp_hal::gpio::{Input, InputConfig, Pull};
 use esp_hal::i2c::master::{Config, I2c};
 use esp_hal::main;
 use esp_hal::time::Rate;
@@ -34,18 +36,57 @@ macro_rules! line {
 
 #[main]
 fn main() -> ! {
-    let peripherals = esp_hal::init(esp_hal::Config::default());
+    let mut peripherals = esp_hal::init(esp_hal::Config::default());
     let delay = Delay::new();
-    let mut i2c = I2c::new(peripherals.I2C0, Config::default().with_frequency(Rate::from_khz(100)))
-        .unwrap()
-        .with_sda(peripherals.GPIO8)
-        .with_scl(peripherals.GPIO9);
-
     delay.delay_millis(STARTUP_MS);
-    while i2c.read(ADDRESS, &mut [0u8]).is_err() {
-        line!("i2c: scale unit not found at 0x26, check GND, 5V, SDA=8, SCL=9 (swap 8 and 9 if unsure)");
-        delay.delay_millis(1000);
-    }
+
+    // Find the unit: idle levels first, then a bus scan with both pin orders
+    let swapped = loop {
+        {
+            let a = Input::new(peripherals.GPIO8.reborrow(), InputConfig::default().with_pull(Pull::None));
+            let b = Input::new(peripherals.GPIO9.reborrow(), InputConfig::default().with_pull(Pull::None));
+            line!(
+                "idle level without pull-ups: GPIO8={} GPIO9={} (both 1 = unit powered and pulled up)",
+                a.is_high() as u8,
+                b.is_high() as u8
+            );
+        }
+        let mut found_unit = None;
+        for swap in [false, true] {
+            let i2c = I2c::new(peripherals.I2C0.reborrow(), Config::default().with_frequency(Rate::from_khz(100)))
+                .unwrap();
+            let mut i2c = if swap {
+                i2c.with_sda(peripherals.GPIO9.reborrow()).with_scl(peripherals.GPIO8.reborrow())
+            } else {
+                i2c.with_sda(peripherals.GPIO8.reborrow()).with_scl(peripherals.GPIO9.reborrow())
+            };
+            print!("scan SDA={} SCL={}:", if swap { 9 } else { 8 }, if swap { 8 } else { 9 });
+            let mut any = false;
+            for addr in 0x08u8..0x78 {
+                if i2c.write(addr, &[0xfe]).is_ok() {
+                    print!(" 0x{:02x}", addr);
+                    any = true;
+                    if addr == ADDRESS {
+                        found_unit = Some(swap);
+                    }
+                }
+            }
+            line!("{}", if any { "" } else { " nothing" });
+        }
+        if let Some(swap) = found_unit {
+            break swap;
+        }
+        line!("scale unit not found at 0x26, retrying");
+        delay.delay_millis(2000);
+    };
+
+    let i2c = I2c::new(peripherals.I2C0, Config::default().with_frequency(Rate::from_khz(100))).unwrap();
+    let i2c = if swapped {
+        line!("note: SDA is on GPIO 9 and SCL on GPIO 8, swapped against the plan");
+        i2c.with_sda(peripherals.GPIO9).with_scl(peripherals.GPIO8)
+    } else {
+        i2c.with_sda(peripherals.GPIO8).with_scl(peripherals.GPIO9)
+    };
 
     let mut scale = MiniScales::new(i2c);
     match scale.firmware_version() {
