@@ -93,6 +93,10 @@ fn main() -> ! {
         Ok(v) => line!("scale unit found, firmware {}", v),
         Err(e) => line!("scale unit: version read failed: {:?}", e),
     }
+    match scale.gap() {
+        Ok(g) => line!("calibration: {} counts per gram", g),
+        Err(e) => line!("scale unit: calibration read failed: {:?}", e),
+    }
     let _ = scale.set_led(0, 16, 0);
     tare(&mut scale, &delay);
 
