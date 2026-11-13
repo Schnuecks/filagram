@@ -16,12 +16,12 @@ part = "fit";
 unit_w = 24;
 unit_len = 40;
 load_len = 32;      // load block, from the end opposite the Grove socket
-clearance = 0.15;   // per side; print the fit test first
+clearance = 0.05;   // per side; print the fit tests first (0.15 wobbled)
 
 wall = 2.4;
 base_wall_h = 4;    // half the base block; stays well below the 4 mm air gap
 top_wall_h = 3;     // half the load block
-peg_d = 4.6;        // into the 4.85 mm corner holes under the base block
+peg_d = min(4.8, 4.6 + 2 * (0.15 - clearance));  // into the 4.85 mm holes
 peg_h = 2.5;
 peg_pos = [[-8, 4], [8, 4], [-8, 36], [8, 36]];
 pegs = true;        // set false if the pegs do not match your unit
@@ -69,6 +69,8 @@ module fit() {
         translate([-hole_w / 2 - wall - 3, -clearance - wall - 3, 0])
             cube([hole_w + 2 * wall + 6, 14 + wall + 3, 1.2]);
         translate([-4, 3, -e]) cube([8, 8, 1.2 + 2 * e]);
+        // Clearance engraved inside the frame, to tell the test prints apart
+        translate([-3, 11.6, 0.7]) linear_extrude(1) text(str(clearance), size = 2.2, font = "Liberation Sans:style=Bold");
     }
     translate([0, 0, 1.2 - e]) frame(14, base_wall_h);
     if (pegs) translate([-8, 4, 1.2 - e]) peg();
