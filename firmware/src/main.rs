@@ -1,9 +1,9 @@
 //! Scale: prints the weight in grams over USB, read from an M5Stack Unit Mini Scales (U177).
 //!
-//! Wiring with the Grove cable: black GND, red 5V, white SDA on GPIO 8, yellow SCL on
-//! GPIO 9; the other order is found too. The unit runs on 5 V, its I2C lines on 3.3 V, so they
-//! connect directly to the
-//! ESP32-S3. Keep the scale empty during start, the weight at that moment becomes zero.
+//! Wiring with the Grove cable: black GND, red 3V3, white SDA on GPIO 8, yellow SCL on
+//! GPIO 9; the other order is found too. Red goes to 3V3: the 5Vin pin of the board only
+//! takes power in. The unit works on 3.3 V, its I2C lines too, so they connect directly to
+//! the ESP32-S3. Keep the scale empty during start, the weight at that moment becomes zero.
 //! Press RST on the board or the button on the unit to set zero again.
 
 #![no_std]
@@ -98,15 +98,15 @@ fn main() -> ! {
 
     let mut was_pressed = false;
     loop {
-        let mut sum = 0i32;
+        let mut sum = 0i64;
         let mut min = i32::MAX;
         let mut max = i32::MIN;
         let mut raw = 0;
-        let mut got = 0;
+        let mut got = 0i64;
         for _ in 0..SAMPLES {
             match scale.weight_centigrams() {
                 Ok(cg) => {
-                    sum += cg;
+                    sum += i64::from(cg);
                     min = min.min(cg);
                     max = max.max(cg);
                     got += 1;
@@ -120,14 +120,15 @@ fn main() -> ! {
         }
         if got > 0 {
             let avg = sum / got;
+            let spread = i64::from(max) - i64::from(min);
             line!(
                 "{}{}.{} g  (raw={} spread={}.{} g)",
                 if avg < 0 { "-" } else { "" },
                 avg.unsigned_abs() / 100,
                 avg.unsigned_abs() % 100 / 10,
                 raw,
-                (max - min) / 100,
-                (max - min) % 100 / 10
+                spread / 100,
+                spread % 100 / 10
             );
         }
 

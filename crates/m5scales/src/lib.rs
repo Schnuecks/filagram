@@ -1,7 +1,7 @@
 //! Driver for the M5Stack Unit Mini Scales (U177).
 //!
 //! The unit has its own microcontroller next to the HX711 and comes with a 5 kg load cell,
-//! ready wired with a Grove connector. It powers from 5 V; its I2C lines work at 3.3 V.
+//! ready wired with a Grove connector. It runs from 5 V or 3.3 V; its I2C lines work at 3.3 V.
 //! Register map from M5Stack's Arduino library: multi-byte values are big-endian, except
 //! the calibration weight, which is little-endian.
 
@@ -42,7 +42,7 @@ impl<I: I2c> MiniScales<I> {
 
     pub fn firmware_version(&mut self) -> Result<u8, I::Error> {
         let mut buf = [0u8];
-        self.i2c.write_read(self.address, &[REG_FW_VERSION], &mut buf)?;
+        self.read_reg(REG_FW_VERSION, &mut buf)?;
         Ok(buf[0])
     }
 
@@ -75,7 +75,7 @@ impl<I: I2c> MiniScales<I> {
     /// True while the button on the unit is held down.
     pub fn button_pressed(&mut self) -> Result<bool, I::Error> {
         let mut buf = [0u8];
-        self.i2c.write_read(self.address, &[REG_BUTTON_STATUS], &mut buf)?;
+        self.read_reg(REG_BUTTON_STATUS, &mut buf)?;
         Ok(buf[0] == 0)
     }
 
@@ -85,8 +85,15 @@ impl<I: I2c> MiniScales<I> {
 
     fn read_i32(&mut self, reg: u8) -> Result<i32, I::Error> {
         let mut buf = [0u8; 4];
-        self.i2c.write_read(self.address, &[reg], &mut buf)?;
+        self.read_reg(reg, &mut buf)?;
         Ok(i32::from_be_bytes(buf))
+    }
+
+    /// Register pointer and read as two transfers with a stop in between, like M5Stack's
+    /// library does; a repeated start returns garbage from the unit.
+    fn read_reg(&mut self, reg: u8, buf: &mut [u8]) -> Result<(), I::Error> {
+        self.i2c.write(self.address, &[reg])?;
+        self.i2c.read(self.address, buf)
     }
 }
 
@@ -103,6 +110,7 @@ mod tests {
     /// Register file of the unit; records every write.
     struct FakeUnit {
         regs: [u8; 256],
+        pointer: usize,
         writes: Vec<Vec<u8>>,
     }
 
@@ -113,19 +121,19 @@ mod tests {
     impl I2c for FakeUnit {
         fn transaction(&mut self, address: u8, operations: &mut [Operation<'_>]) -> Result<(), Infallible> {
             assert_eq!(address, ADDRESS);
-            let mut pointer = 0usize;
+            let pointer = &mut self.pointer;
             for op in operations {
                 match op {
                     Operation::Write(bytes) => {
-                        pointer = bytes[0] as usize;
+                        *pointer = bytes[0] as usize;
                         self.writes.push(bytes.to_vec());
                         for (i, b) in bytes[1..].iter().enumerate() {
-                            self.regs[pointer + i] = *b;
+                            self.regs[*pointer + i] = *b;
                         }
                     }
                     Operation::Read(buf) => {
                         let len = buf.len();
-                        buf.copy_from_slice(&self.regs[pointer..pointer + len]);
+                        buf.copy_from_slice(&self.regs[*pointer..*pointer + len]);
                     }
                 }
             }
@@ -134,7 +142,7 @@ mod tests {
     }
 
     fn unit() -> FakeUnit {
-        FakeUnit { regs: [0; 256], writes: Vec::new() }
+        FakeUnit { regs: [0; 256], pointer: 0, writes: Vec::new() }
     }
 
     #[test]
