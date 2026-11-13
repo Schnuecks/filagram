@@ -20,8 +20,12 @@ use m5scales::{ADDRESS, MiniScales};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// Readings per printed line; the unit updates its value about ten times per second.
-const SAMPLES: i32 = 5;
+/// Raw counts per gram, measured with 433 g on the unit lying loose; specific to one unit.
+/// The raw value falls under load, hence the sign. The unit's own calibration read 3.6 % low.
+const COUNTS_PER_GRAM: f32 = -181.7;
+/// Readings per printed line; the unit updates its raw value about ten times per second.
+const SAMPLES: usize = 5;
+const TARE_SAMPLES: usize = 20;
 const SAMPLE_INTERVAL_MS: u32 = 100;
 /// Time for the unit's own microcontroller to start after power-up.
 const STARTUP_MS: u32 = 500;
@@ -43,8 +47,14 @@ fn main() -> ! {
     // Find the unit: idle levels first, then a bus scan with both pin orders
     let swapped = loop {
         {
-            let a = Input::new(peripherals.GPIO8.reborrow(), InputConfig::default().with_pull(Pull::None));
-            let b = Input::new(peripherals.GPIO9.reborrow(), InputConfig::default().with_pull(Pull::None));
+            let a = Input::new(
+                peripherals.GPIO8.reborrow(),
+                InputConfig::default().with_pull(Pull::None),
+            );
+            let b = Input::new(
+                peripherals.GPIO9.reborrow(),
+                InputConfig::default().with_pull(Pull::None),
+            );
             line!(
                 "idle level without pull-ups: GPIO8={} GPIO9={} (both 1 = unit powered and pulled up)",
                 a.is_high() as u8,
@@ -53,14 +63,23 @@ fn main() -> ! {
         }
         let mut found_unit = None;
         for swap in [false, true] {
-            let i2c = I2c::new(peripherals.I2C0.reborrow(), Config::default().with_frequency(Rate::from_khz(100)))
-                .unwrap();
+            let i2c = I2c::new(
+                peripherals.I2C0.reborrow(),
+                Config::default().with_frequency(Rate::from_khz(100)),
+            )
+            .unwrap();
             let mut i2c = if swap {
-                i2c.with_sda(peripherals.GPIO9.reborrow()).with_scl(peripherals.GPIO8.reborrow())
+                i2c.with_sda(peripherals.GPIO9.reborrow())
+                    .with_scl(peripherals.GPIO8.reborrow())
             } else {
-                i2c.with_sda(peripherals.GPIO8.reborrow()).with_scl(peripherals.GPIO9.reborrow())
+                i2c.with_sda(peripherals.GPIO8.reborrow())
+                    .with_scl(peripherals.GPIO9.reborrow())
             };
-            print!("scan SDA={} SCL={}:", if swap { 9 } else { 8 }, if swap { 8 } else { 9 });
+            print!(
+                "scan SDA={} SCL={}:",
+                if swap { 9 } else { 8 },
+                if swap { 8 } else { 9 }
+            );
             let mut any = false;
             for addr in 0x08u8..0x78 {
                 if i2c.write(addr, &[0xfe]).is_ok() {
@@ -80,7 +99,11 @@ fn main() -> ! {
         delay.delay_millis(2000);
     };
 
-    let i2c = I2c::new(peripherals.I2C0, Config::default().with_frequency(Rate::from_khz(100))).unwrap();
+    let i2c = I2c::new(
+        peripherals.I2C0,
+        Config::default().with_frequency(Rate::from_khz(100)),
+    )
+    .unwrap();
     let i2c = if swapped {
         line!("note: SDA is on GPIO 9 and SCL on GPIO 8, swapped against the plan");
         i2c.with_sda(peripherals.GPIO9).with_scl(peripherals.GPIO8)
@@ -98,57 +121,57 @@ fn main() -> ! {
         Err(e) => line!("scale unit: calibration read failed: {:?}", e),
     }
     let _ = scale.set_led(0, 16, 0);
-    tare(&mut scale, &delay);
+    let mut zero = tare(&mut scale, &delay);
 
     let mut was_pressed = false;
     loop {
-        let mut sum = 0i64;
-        let mut min = i32::MAX;
-        let mut max = i32::MIN;
-        let mut raw = 0;
-        let mut got = 0i64;
-        for _ in 0..SAMPLES {
-            match scale.weight_centigrams() {
-                Ok(cg) => {
-                    sum += i64::from(cg);
-                    min = min.min(cg);
-                    max = max.max(cg);
-                    got += 1;
-                }
-                Err(e) => line!("scale unit: read failed: {:?}", e),
-            }
-            delay.delay_millis(SAMPLE_INTERVAL_MS);
-        }
-        if let Ok(r) = scale.raw_adc() {
-            raw = r;
-        }
-        if got > 0 {
-            let avg = sum / got;
-            let spread = i64::from(max) - i64::from(min);
+        if let Some((raw, spread)) = read_average(&mut scale, &delay, SAMPLES) {
+            let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
             line!(
-                "{}{}.{} g  (raw={} spread={}.{} g)",
-                if avg < 0 { "-" } else { "" },
-                avg.unsigned_abs() / 100,
-                avg.unsigned_abs() % 100 / 10,
+                "{:.1} g  (raw={} spread={:.1} g)",
+                grams,
                 raw,
-                spread / 100,
-                spread % 100 / 10
+                spread as f32 / -COUNTS_PER_GRAM
             );
         }
 
         let pressed = scale.button_pressed().unwrap_or(false);
         if pressed && !was_pressed {
-            tare(&mut scale, &delay);
+            zero = tare(&mut scale, &delay);
         }
         was_pressed = pressed;
     }
 }
 
-fn tare(scale: &mut MiniScales<I2c<'_, esp_hal::Blocking>>, delay: &Delay) {
-    match scale.tare() {
-        Ok(()) => line!("zero set"),
-        Err(e) => line!("scale unit: tare failed: {:?}", e),
+type Scale<'a> = MiniScales<I2c<'a, esp_hal::Blocking>>;
+
+/// The current raw value becomes zero.
+fn tare(scale: &mut Scale<'_>, delay: &Delay) -> i32 {
+    loop {
+        if let Some((raw, _)) = read_average(scale, delay, TARE_SAMPLES) {
+            line!("zero set at raw={}", raw);
+            return raw;
+        }
     }
-    // The unit averages a few readings before the new zero applies
-    delay.delay_millis(500);
+}
+
+/// Average raw value over `count` readings and the spread between lowest and highest.
+fn read_average(scale: &mut Scale<'_>, delay: &Delay, count: usize) -> Option<(i32, i32)> {
+    let mut sum = 0i64;
+    let mut min = i32::MAX;
+    let mut max = i32::MIN;
+    let mut got = 0i64;
+    for _ in 0..count {
+        match scale.raw_adc() {
+            Ok(raw) => {
+                sum += i64::from(raw);
+                min = min.min(raw);
+                max = max.max(raw);
+                got += 1;
+            }
+            Err(e) => line!("scale unit: read failed: {:?}", e),
+        }
+        delay.delay_millis(SAMPLE_INTERVAL_MS);
+    }
+    (got > 0).then(|| ((sum / got) as i32, max - min))
 }
