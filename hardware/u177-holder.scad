@@ -1,0 +1,79 @@
+// Screwless holder for the M5Stack Unit Mini Scales (U177): two round plates.
+//
+// part = "base"  bottom plate; a frame holds the unit's base block, pegs sit in its holes
+// part = "top"   spool plate; its frame drops over the unit's load block from above
+// part = "fit"   small test frame to check the fit before printing the plates
+//
+// The unit (from M5Stack's dimension drawing): base block 24 x 40 x 8 mm with the Grove
+// socket at one short end, 4 mm air, then the load block 24 x 32 x 6 mm, flush with the
+// other short end. Only the load block may touch the spool plate and only the base block
+// the bottom plate. Both plates print flat side down without supports.
+//
+// Coordinates: unit across X (-12..12), along Y (0..40, Grove end at 40).
+
+part = "fit";
+
+unit_w = 24;
+unit_len = 40;
+load_len = 32;      // load block, from the end opposite the Grove socket
+clearance = 0.15;   // per side; print the fit test first
+
+wall = 2.4;
+base_wall_h = 4;    // half the base block; stays well below the 4 mm air gap
+top_wall_h = 3;     // half the load block
+peg_d = 4.6;        // into the 4.85 mm corner holes under the base block
+peg_h = 2.5;
+peg_pos = [[-8, 4], [8, 4], [-8, 36], [8, 36]];
+pegs = true;        // set false if the pegs do not match your unit
+
+disc_d = 140;
+disc_t = 4;
+
+hole_w = unit_w + 2 * clearance;
+e = 0.01;
+
+// Frame with side walls and one end wall at y = 0; open at y = len.
+module frame(len, h) {
+    difference() {
+        translate([-hole_w / 2 - wall, -clearance - wall, 0])
+            cube([hole_w + 2 * wall, len + clearance + wall, h]);
+        translate([-hole_w / 2, -clearance, -e]) cube([hole_w, len + e, h + 2 * e]);
+    }
+}
+
+module peg() {
+    // Chamfered tip so it finds the hole
+    cylinder(d = peg_d, h = peg_h - 0.6, $fn = 48);
+    translate([0, 0, peg_h - 0.6]) cylinder(d1 = peg_d, d2 = peg_d - 1, h = 0.6, $fn = 48);
+}
+
+module base() {
+    // Plate centred under the base block
+    translate([0, unit_len / 2, 0]) cylinder(d = disc_d, h = disc_t, $fn = 180);
+    // Open at the Grove end, so the cable and the socket stay free
+    translate([0, 0, disc_t - e]) frame(unit_len, base_wall_h + e);
+    if (pegs)
+        for (p = peg_pos) translate([p[0], p[1], disc_t - e]) peg();
+}
+
+module top() {
+    // Printed upside down: plate on the bed, frame pointing up. Centred over the load block.
+    translate([0, load_len / 2, 0]) cylinder(d = disc_d, h = disc_t, $fn = 180);
+    // Open at the end towards the Grove socket, so the load block length does not matter
+    translate([0, 0, disc_t - e]) frame(load_len, top_wall_h + e);
+}
+
+module fit() {
+    // Thin floor with a window to look through, away from the peg
+    difference() {
+        translate([-hole_w / 2 - wall - 3, -clearance - wall - 3, 0])
+            cube([hole_w + 2 * wall + 6, 14 + wall + 3, 1.2]);
+        translate([-4, 3, -e]) cube([8, 8, 1.2 + 2 * e]);
+    }
+    translate([0, 0, 1.2 - e]) frame(14, base_wall_h);
+    if (pegs) translate([-8, 4, 1.2 - e]) peg();
+}
+
+if (part == "base") base();
+else if (part == "top") top();
+else fit();

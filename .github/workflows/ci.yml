@@ -123,6 +123,10 @@ jobs:
           done
           openscad -D 'part="base"' -o models/base.stl hardware/holder.scad
           openscad -D 'part="top"' -o models/top.stl hardware/holder.scad
+          for p in fit base top; do
+            openscad -D "part=\"$p\"" -o "models/u177-$p.stl" hardware/u177-holder.scad
+            xvfb-run -a openscad -D "part=\"$p\"" --imgsize=900,700 --viewall --autocenter -o "models/u177-$p.png" hardware/u177-holder.scad || true
+          done
           for p in base top; do
             xvfb-run -a openscad -D "part=\"$p\"" --imgsize=900,700 --viewall --autocenter -o "models/$p.png" hardware/holder.scad || true
           done
