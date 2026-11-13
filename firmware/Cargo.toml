@@ -16,7 +16,7 @@ esp-backtrace = { version = "0.20", features = ["esp32s3", "panic-handler", "pri
 esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
 esp-hal = { version = "1.2", features = ["esp32s3"] }
 esp-println = { version = "0.18", features = ["esp32s3", "auto"] }
-nau7802 = { path = "../crates/nau7802" }
+m5scales = { path = "../crates/m5scales" }
 
 [profile.release]
 opt-level = "s"

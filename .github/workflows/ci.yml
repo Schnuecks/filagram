@@ -59,7 +59,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: cargo build --locked --lib -p openprinttag --target riscv32imac-unknown-none-elf
+      - run: cargo build --locked --lib -p openprinttag -p m5scales --target riscv32imac-unknown-none-elf
       # This job runs as root; hand the workspace back for the next checkout as the runner user
       - if: always()
         run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
