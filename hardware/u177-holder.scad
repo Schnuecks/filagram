@@ -16,7 +16,7 @@ part = "fit";
 unit_w = 24;
 unit_len = 40;
 load_len = 32;      // load block, from the end opposite the Grove socket
-clearance = 0.05;   // per side; print the fit tests first (0.15 wobbled)
+clearance = 0.00;   // per side; fit tests: 0.15 and 0.05 wobbled, 0.00 sits firm
 
 wall = 2.4;
 base_wall_h = 4;    // half the base block; stays well below the 4 mm air gap
