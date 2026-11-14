@@ -27,7 +27,8 @@ clearance = 0.00;   // per side; 0.15 wobbled, 0.00 fit best of 0.00/0.05/0.10
 
 wall = 2.4;
 base_wall_h = 4;    // half the base block; stays well below the 4 mm air gap
-top_wall_h = 3;     // half the load block
+top_wall_h = 5;     // of the 6 mm load block; 3 mm let the plate sit loose
+top_pegs = true;    // two pegs into the 4.85 mm holes 4 mm from the load block's end
 peg_d = min(4.8, 4.6 + 2 * (0.15 - clearance));  // into the 4.85 mm holes
 peg_h = 2.5;
 peg_pos = [[-8, 4], [8, 4], [-8, 36], [8, 36]];
@@ -81,6 +82,8 @@ module top() {
     translate([0, load_len / 2, 0]) cylinder(d = disc_d, h = disc_t, $fn = 180);
     // Open at the end towards the Grove socket, so the load block length does not matter
     translate([0, 0, disc_t - e]) frame(load_len, top_wall_h + e);
+    if (top_pegs)
+        for (x = [-8, 8]) translate([x, 4, disc_t - e]) peg();
 }
 
 module fit() {
