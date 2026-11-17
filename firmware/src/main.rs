@@ -20,9 +20,17 @@ use m5scales::{ADDRESS, MiniScales};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// Raw counts per gram, measured with 433 g on the unit lying loose; specific to one unit.
-/// The raw value falls under load, hence the sign. The unit's own calibration read 3.6 % low.
-const COUNTS_PER_GRAM: f32 = -181.7;
+/// Raw counts per gram, measured with 433 g against the mean of the zero before and after;
+/// specific to one unit. The raw value falls under load, hence the sign. The unit's own
+/// calibration read 3.6 % low.
+const COUNTS_PER_GRAM: f32 = -182.7;
+/// Zero tracking: a steady reading this close to zero counts as an empty scale. The load
+/// cell needs a while to return after a load, the zero follows it. A spool weighs far more.
+const ZERO_TRACK_G: f32 = 5.0;
+/// Most spread of a steady reading.
+const STEADY_G: f32 = 1.0;
+/// The zero closes 1/ZERO_TRACK_STEP of the gap per steady reading.
+const ZERO_TRACK_STEP: i32 = 4;
 /// Readings per printed line; the unit updates its raw value about ten times per second.
 const SAMPLES: usize = 5;
 const TARE_SAMPLES: usize = 20;
@@ -108,7 +116,11 @@ fn main() -> ! {
     loop {
         if let Some((raw, spread)) = read_average(&mut scale, &delay, SAMPLES) {
             let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
-            line!("{:.1} g  (raw={} spread={:.1} g)", grams, raw, spread as f32 / -COUNTS_PER_GRAM);
+            let spread_g = spread as f32 / -COUNTS_PER_GRAM;
+            if grams.abs() < ZERO_TRACK_G && spread_g < STEADY_G {
+                zero += (raw - zero) / ZERO_TRACK_STEP;
+            }
+            line!("{:.1} g  (raw={} spread={:.1} g)", (raw - zero) as f32 / COUNTS_PER_GRAM, raw, spread_g);
         }
 
         let pressed = scale.button_pressed().unwrap_or(false);
