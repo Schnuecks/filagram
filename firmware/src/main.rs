@@ -1,10 +1,10 @@
 //! Scale: prints the weight in grams over USB, read from an M5Stack Unit Mini Scales (U177).
 //!
-//! Wiring with the Grove cable: black GND, red 3V3, white SDA on GPIO 8, yellow SCL on
-//! GPIO 9; the other order is found too. Red goes to 3V3: the 5Vin pin of the board only
-//! takes power in. The unit works on 3.3 V, its I2C lines too, so they connect directly to
-//! the ESP32-S3. Keep the scale empty during start, the weight at that moment becomes zero.
-//! Press RST on the board or the button on the unit to set zero again.
+//! Board: M5Stack AtomS3 Lite (C124). The Grove cable from the unit plugs into the Grove
+//! socket of the Atom: SDA on G2, SCL on G1, 5 V and GND come from the socket. Nothing is
+//! soldered. The other pin order is found too. Keep the scale empty during start, the
+//! weight at that moment becomes zero. Press the reset button on the side of the Atom or
+//! the button on the unit to set zero again.
 
 #![no_std]
 #![no_main]
@@ -47,39 +47,24 @@ fn main() -> ! {
     // Find the unit: idle levels first, then a bus scan with both pin orders
     let swapped = loop {
         {
-            let a = Input::new(
-                peripherals.GPIO8.reborrow(),
-                InputConfig::default().with_pull(Pull::None),
-            );
-            let b = Input::new(
-                peripherals.GPIO9.reborrow(),
-                InputConfig::default().with_pull(Pull::None),
-            );
+            let a = Input::new(peripherals.GPIO2.reborrow(), InputConfig::default().with_pull(Pull::None));
+            let b = Input::new(peripherals.GPIO1.reborrow(), InputConfig::default().with_pull(Pull::None));
             line!(
-                "idle level without pull-ups: GPIO8={} GPIO9={} (both 1 = unit powered and pulled up)",
+                "idle level without pull-ups: G2={} G1={} (both 1 = unit powered and pulled up)",
                 a.is_high() as u8,
                 b.is_high() as u8
             );
         }
         let mut found_unit = None;
         for swap in [false, true] {
-            let i2c = I2c::new(
-                peripherals.I2C0.reborrow(),
-                Config::default().with_frequency(Rate::from_khz(100)),
-            )
-            .unwrap();
+            let i2c =
+                I2c::new(peripherals.I2C0.reborrow(), Config::default().with_frequency(Rate::from_khz(100))).unwrap();
             let mut i2c = if swap {
-                i2c.with_sda(peripherals.GPIO9.reborrow())
-                    .with_scl(peripherals.GPIO8.reborrow())
+                i2c.with_sda(peripherals.GPIO1.reborrow()).with_scl(peripherals.GPIO2.reborrow())
             } else {
-                i2c.with_sda(peripherals.GPIO8.reborrow())
-                    .with_scl(peripherals.GPIO9.reborrow())
+                i2c.with_sda(peripherals.GPIO2.reborrow()).with_scl(peripherals.GPIO1.reborrow())
             };
-            print!(
-                "scan SDA={} SCL={}:",
-                if swap { 9 } else { 8 },
-                if swap { 8 } else { 9 }
-            );
+            print!("scan SDA={} SCL={}:", if swap { 1 } else { 2 }, if swap { 2 } else { 1 });
             let mut any = false;
             for addr in 0x08u8..0x78 {
                 if i2c.write(addr, &[0xfe]).is_ok() {
@@ -99,16 +84,12 @@ fn main() -> ! {
         delay.delay_millis(2000);
     };
 
-    let i2c = I2c::new(
-        peripherals.I2C0,
-        Config::default().with_frequency(Rate::from_khz(100)),
-    )
-    .unwrap();
+    let i2c = I2c::new(peripherals.I2C0, Config::default().with_frequency(Rate::from_khz(100))).unwrap();
     let i2c = if swapped {
-        line!("note: SDA is on GPIO 9 and SCL on GPIO 8, swapped against the plan");
-        i2c.with_sda(peripherals.GPIO9).with_scl(peripherals.GPIO8)
+        line!("note: SDA is on G1 and SCL on G2, swapped against the plan");
+        i2c.with_sda(peripherals.GPIO1).with_scl(peripherals.GPIO2)
     } else {
-        i2c.with_sda(peripherals.GPIO8).with_scl(peripherals.GPIO9)
+        i2c.with_sda(peripherals.GPIO2).with_scl(peripherals.GPIO1)
     };
 
     let mut scale = MiniScales::new(i2c);
@@ -127,12 +108,7 @@ fn main() -> ! {
     loop {
         if let Some((raw, spread)) = read_average(&mut scale, &delay, SAMPLES) {
             let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
-            line!(
-                "{:.1} g  (raw={} spread={:.1} g)",
-                grams,
-                raw,
-                spread as f32 / -COUNTS_PER_GRAM
-            );
+            line!("{:.1} g  (raw={} spread={:.1} g)", grams, raw, spread as f32 / -COUNTS_PER_GRAM);
         }
 
         let pressed = scale.button_pressed().unwrap_or(false);
