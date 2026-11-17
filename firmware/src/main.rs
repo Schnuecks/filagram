@@ -2,21 +2,31 @@
 //!
 //! Board: M5Stack AtomS3 Lite (C124). The Grove cable from the unit plugs into the Grove
 //! socket of the Atom: SDA on G2, SCL on G1, 5 V and GND come from the socket. Nothing is
-//! soldered. The other pin order is found too. Keep the scale empty during start, the
-//! weight at that moment becomes zero. Press the reset button on the side of the Atom or
-//! the button on the unit to set zero again.
+//! soldered. The other pin order is found too.
+//!
+//! Zero: with the spool plate on and no spool, press the button on top of the Atom. The
+//! zero is stored in flash and used after every start, so a spool may lie on the scale
+//! while it powers up. The LED in the Atom flashes green when the zero is stored. Without
+//! a stored zero the weight at start becomes zero. The button on the unit sets and stores
+//! the zero too.
 
 #![no_std]
 #![no_main]
 
 use esp_backtrace as _;
+use esp_bootloader_esp_idf::partitions::{
+    self, DataPartitionSubType, FlashStorage, PARTITION_TABLE_MAX_LEN, PartitionType,
+};
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{Input, InputConfig, Pull};
 use esp_hal::i2c::master::{Config, I2c};
 use esp_hal::main;
+use esp_hal::rmt::Rmt;
 use esp_hal::time::Rate;
+use esp_hal_smartled::{RmtSmartLeds, buffer_size, color_order};
 use esp_println::print;
 use m5scales::{ADDRESS, MiniScales};
+use smart_leds_trait::{RGB8, SmartLedsWrite};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -37,6 +47,9 @@ const TARE_SAMPLES: usize = 20;
 const SAMPLE_INTERVAL_MS: u32 = 100;
 /// Time for the unit's own microcontroller to start after power-up.
 const STARTUP_MS: u32 = 500;
+/// Marks the settings record at the start of the nvs partition ("SPS1"). The firmware
+/// keeps its own record there; nothing else on the board uses that partition.
+const SETTINGS_MAGIC: u32 = 0x5350_5331;
 
 /// `println!` with a carriage return, so serial consoles start each line at the left.
 macro_rules! line {
@@ -110,11 +123,47 @@ fn main() -> ! {
         Err(e) => line!("scale unit: calibration read failed: {:?}", e),
     }
     let _ = scale.set_led(0, 16, 0);
-    let mut zero = tare(&mut scale, &delay);
+
+    // Button on top of the Atom (active low) and the LED inside it
+    let button = Input::new(peripherals.GPIO41, InputConfig::default().with_pull(Pull::Up));
+    let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
+    let mut led = RmtSmartLeds::<{ buffer_size::<RGB8>(1) }, _, RGB8, color_order::Grb>::new(
+        esp_hal_smartled::WS2812_TIMING,
+        rmt.channel0,
+        peripherals.GPIO35,
+        Rate::from_mhz(80),
+    )
+    .unwrap();
+    let _ = led.write([RGB8::default()]);
+
+    let mut flash = FlashStorage::new(peripherals.FLASH);
+    let mut zero = match load_zero(&mut flash) {
+        Some(zero) => {
+            line!("zero loaded from flash: raw={}", zero);
+            zero
+        }
+        None => {
+            line!("no zero stored yet: the weight now becomes zero; store one with the Atom button");
+            tare(&mut scale, &delay)
+        }
+    };
 
     let mut was_pressed = false;
+    let mut atom_pressed = false;
     loop {
-        if let Some((raw, spread)) = read_average(&mut scale, &delay, SAMPLES) {
+        let reading = read_average(&mut scale, &delay, SAMPLES, || {
+            atom_pressed |= button.is_low();
+        });
+        if atom_pressed {
+            // Wait for release, so the hand is off the station while the zero is taken
+            while button.is_low() {
+                delay.delay_millis(10);
+            }
+            atom_pressed = false;
+            zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
+            continue;
+        }
+        if let Some((raw, spread)) = reading {
             let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
             let spread_g = spread as f32 / -COUNTS_PER_GRAM;
             if grams.abs() < ZERO_TRACK_G && spread_g < STEADY_G {
@@ -125,7 +174,7 @@ fn main() -> ! {
 
         let pressed = scale.button_pressed().unwrap_or(false);
         if pressed && !was_pressed {
-            zero = tare(&mut scale, &delay);
+            zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
         }
         was_pressed = pressed;
     }
@@ -136,15 +185,67 @@ type Scale<'a> = MiniScales<I2c<'a, esp_hal::Blocking>>;
 /// The current raw value becomes zero.
 fn tare(scale: &mut Scale<'_>, delay: &Delay) -> i32 {
     loop {
-        if let Some((raw, _)) = read_average(scale, delay, TARE_SAMPLES) {
+        if let Some((raw, _)) = read_average(scale, delay, TARE_SAMPLES, || {}) {
             line!("zero set at raw={}", raw);
             return raw;
         }
     }
 }
 
+/// Sets the zero and stores it in flash; the LED flashes green when it is stored, red when not.
+fn tare_and_store(
+    scale: &mut Scale<'_>,
+    delay: &Delay,
+    flash: &mut FlashStorage<'_>,
+    led: &mut impl SmartLedsWrite<Color = RGB8>,
+) -> i32 {
+    let zero = tare(scale, delay);
+    let color = if store_zero(flash, zero) {
+        line!("zero stored in flash");
+        RGB8::new(0, 40, 0)
+    } else {
+        line!("zero not stored: flash write failed");
+        RGB8::new(40, 0, 0)
+    };
+    for _ in 0..3 {
+        let _ = led.write([color]);
+        delay.delay_millis(150);
+        let _ = led.write([RGB8::default()]);
+        delay.delay_millis(150);
+    }
+    zero
+}
+
+/// Settings record: magic, zero, and the zero inverted as a check, all little-endian.
+fn load_zero(flash: &mut FlashStorage<'_>) -> Option<i32> {
+    let entry = nvs_partition(flash)?;
+    let mut record = [0u8; 12];
+    entry.as_flash_region(flash).read(0, &mut record).ok()?;
+    let word = |i: usize| u32::from_le_bytes(record[i..i + 4].try_into().unwrap());
+    let zero = word(4);
+    (word(0) == SETTINGS_MAGIC && word(8) == !zero).then_some(zero as i32)
+}
+
+fn store_zero(flash: &mut FlashStorage<'_>, zero: i32) -> bool {
+    let Some(entry) = nvs_partition(flash) else {
+        return false;
+    };
+    let mut record = [0u8; 12];
+    record[0..4].copy_from_slice(&SETTINGS_MAGIC.to_le_bytes());
+    record[4..8].copy_from_slice(&zero.to_le_bytes());
+    record[8..12].copy_from_slice(&(!(zero as u32)).to_le_bytes());
+    entry.as_flash_region(flash).write(0, &record).is_ok() && load_zero(flash) == Some(zero)
+}
+
+fn nvs_partition(flash: &mut FlashStorage<'_>) -> Option<partitions::PartitionEntry> {
+    let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+    let table = partitions::read_partition_table(flash, &mut table).ok()?;
+    table.find_partition(PartitionType::Data(DataPartitionSubType::Nvs)).ok().flatten()
+}
+
 /// Average raw value over `count` readings and the spread between lowest and highest.
-fn read_average(scale: &mut Scale<'_>, delay: &Delay, count: usize) -> Option<(i32, i32)> {
+/// `on_sample` runs after each reading, to poll buttons in between.
+fn read_average(scale: &mut Scale<'_>, delay: &Delay, count: usize, mut on_sample: impl FnMut()) -> Option<(i32, i32)> {
     let mut sum = 0i64;
     let mut min = i32::MAX;
     let mut max = i32::MIN;
@@ -159,6 +260,7 @@ fn read_average(scale: &mut Scale<'_>, delay: &Delay, count: usize) -> Option<(i
             }
             Err(e) => line!("scale unit: read failed: {:?}", e),
         }
+        on_sample();
         delay.delay_millis(SAMPLE_INTERVAL_MS);
     }
     (got > 0).then(|| ((sum / got) as i32, max - min))

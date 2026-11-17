@@ -14,9 +14,11 @@ bench = false
 [dependencies]
 esp-backtrace = { version = "0.20", features = ["esp32s3", "panic-handler", "println"] }
 esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
-esp-hal = { version = "1.2", features = ["esp32s3"] }
+esp-hal = { version = "1.2", features = ["esp32s3", "unstable"] }
+esp-hal-smartled = "0.18"
 esp-println = { version = "0.18", features = ["esp32s3", "auto"] }
 m5scales = { path = "../crates/m5scales" }
+smart-leds-trait = "0.3"
 
 [profile.release]
 opt-level = "s"
