@@ -3,3 +3,5 @@
 # Wi-Fi credentials for local firmware builds
 /firmware/wifi.conf*
 .DS_Store
+# Exported print files
+/print
