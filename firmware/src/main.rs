@@ -63,6 +63,8 @@ const STARTUP_MS: u32 = 500;
 /// keeps its own record there; nothing else on the board uses that partition.
 const SETTINGS_MAGIC: u32 = 0x5350_5331;
 const HEAP_SIZE: usize = 48 * 1024;
+/// Below the empty spool by more than this, the scale and the tag do not fit together.
+const FILAMENT_TOLERANCE_G: f32 = 20.0;
 /// Largest tag memory read out; an ICODE SLIX2 holds 320 bytes.
 const TAG_MEMORY_MAX: usize = 1024;
 /// ST25R3916 in the M5Stack Unit NFC (U216); its I2C address is fixed.
@@ -180,6 +182,7 @@ fn main() -> ! {
         line!("NFC: the scale runs without the reader");
     }
     let mut tag_uid: Option<Uid> = None;
+    let mut spool: Option<Spool> = None;
 
     match scale.firmware_version() {
         Ok(v) => line!("scale unit found, firmware {}", v),
@@ -236,7 +239,13 @@ fn main() -> ! {
             if grams.abs() < ZERO_TRACK_G && spread_g < STEADY_G {
                 zero += (raw - zero) / ZERO_TRACK_STEP;
             }
-            line!("{:.1} g  (raw={} spread={:.1} g)", (raw - zero) as f32 / COUNTS_PER_GRAM, raw, spread_g);
+            // Again, now that the zero may have moved
+            let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
+            print!("{:.1} g  (raw={} spread={:.1} g)", grams, raw, spread_g);
+            if let Some(spool) = &spool {
+                print_filament(spool, grams);
+            }
+            line!("");
         }
 
         let pressed = scale.button_pressed().unwrap_or(false);
@@ -246,7 +255,7 @@ fn main() -> ! {
         was_pressed = pressed;
 
         if nfc_ready {
-            poll_tag(&mut nfc, &mut tag_uid);
+            poll_tag(&mut nfc, &mut tag_uid, &mut spool);
         }
     }
 }
@@ -272,7 +281,7 @@ impl embedded_hal::i2c::I2c for SharedI2c<'_, '_> {
 }
 
 /// Looks for a tag; a new one is read out once and printed, a removed one is reported.
-fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>) {
+fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option<Spool>) {
     let uid = match nfc.inventory() {
         Ok(uid) => uid,
         Err(e) => {
@@ -286,6 +295,7 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>) {
     let Some(uid) = uid else {
         line!("NFC: tag removed");
         *current = None;
+        *spool = None;
         return;
     };
     print!("NFC: tag ");
@@ -315,7 +325,7 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>) {
                 print_hex(row);
                 line!("");
             }
-            print_openprinttag(&memory[..len], &uid);
+            *spool = print_openprinttag(&memory[..len], &uid);
             // Only a tag read in full counts as seen, so a failed read is tried again
             *current = Some(uid);
         }
@@ -324,12 +334,44 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>) {
 }
 
 /// Decodes the memory as OpenPrintTag and prints its fields.
-fn print_openprinttag(memory: &[u8], uid: &Uid) {
+/// What the scale needs from the tag of the spool on it, in grams.
+struct Spool {
+    /// Empty spool; the filament is what the scale shows beyond it.
+    container: Option<f32>,
+    /// Filament on a full spool.
+    full: Option<f32>,
+    /// Filament left according to the tag (full weight minus consumed weight).
+    tag_remaining: Option<f32>,
+}
+
+/// Filament on the scale: the weight less the empty spool, against the full and the tag's
+/// own remaining weight.
+fn print_filament(spool: &Spool, grams: f32) {
+    let Some(container) = spool.container else {
+        print!("  filament: empty spool weight not on the tag");
+        return;
+    };
+    let filament = grams - container;
+    if filament < -FILAMENT_TOLERANCE_G {
+        print!("  filament: scale shows less than the empty spool ({:.0} g)", container);
+        return;
+    }
+    print!("  filament {:.0} g", filament.max(0.0));
+    if let Some(full) = spool.full.filter(|&f| f > 0.0) {
+        print!(" of {:.0} g ({:.0} %)", full, (filament.max(0.0) / full * 100.0).min(999.0));
+    }
+    if let Some(tag) = spool.tag_remaining {
+        print!(", tag says {:.0} g", tag);
+    }
+}
+
+/// Decodes the memory as OpenPrintTag, prints its fields and returns the spool weights.
+fn print_openprinttag(memory: &[u8], uid: &Uid) -> Option<Spool> {
     let tag = match Tag::from_nfcv(memory) {
         Ok(tag) => tag,
         Err(e) => {
             line!("OPT: no OpenPrintTag data: {}", e);
-            return;
+            return None;
         }
     };
     if let Some(uri) = &tag.uri {
@@ -366,6 +408,12 @@ fn print_openprinttag(memory: &[u8], uid: &Uid) {
             line!("OPT: {} uuid {}", name, uuid);
         }
     }
+    let weight = |name| tag.main.get(name).and_then(FieldValue::as_f64).map(|g| g as f32);
+    Some(Spool {
+        container: weight("empty_container_weight"),
+        full: weight("actual_netto_full_weight").or_else(|| weight("nominal_netto_full_weight")),
+        tag_remaining: tag.remaining_weight().map(|g| g as f32),
+    })
 }
 
 fn print_value(value: &FieldValue) {
