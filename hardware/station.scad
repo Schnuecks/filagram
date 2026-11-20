@@ -14,6 +14,7 @@
 // part = "cone"      centring cone for the spool hole
 // part = "inlay"     tag mark inlay (premium only), in a second colour
 // part = "lens"      light pipe for the Atom's LED (premium only), in clear or white
+// part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
 //
 // In all variants the plate rests only on the load block of the Mini Scales unit, its rim
 // 1 mm above overload stops of the base. The NFC reader sits on a pedestal just under the
@@ -380,14 +381,26 @@ module plate_pegs() {
     for (p = peg_pos_load) translate([p[0], unit_y0 + p[1], load_top + e]) mirror([0, 0, 1]) peg();
 }
 
-// Cable exit open to the bottom: the cable is pressed in from below and held, no plug has to
-// pass. A channel through the floor leads it down to the table.
-usb_cable_d = 4.0;
+// Cable exit open to the bottom: the cable is pressed in from below, no plug has to pass. A
+// channel through the floor leads it down to the table. Sized for the thickest cable; the
+// insert narrows it for thin ones.
+usb_cable_d = 7.0;              // thickest USB cable
+usb_thin_d = 4.0;               // thin cable, held by the insert
+usb_notch_w = usb_cable_d + 0.5;
+usb_notch_h = usb_cable_d + 2;
 module usb_notch(r) {
-    w = usb_cable_d + 0.5;
-    translate([-w / 2, r - wall - 22, -e]) cube([w, 40, usb_cable_d + 2]);
+    w = usb_notch_w;
+    translate([-w / 2, r - wall - 22, -e]) cube([w, 40, usb_notch_h]);
     // Funnel inside, so the cable finds the channel
     translate([0, r - wall - 22, -e]) cylinder(d = w + 4, h = floor_t + 2 * e, $fn = 32);
+}
+
+// Clamped into the floor channel just inside the wall; holds a thin cable
+module cable_insert() {
+    difference() {
+        cube([usb_notch_w - 0.3, 6, usb_notch_h - 0.3]);
+        translate([(usb_notch_w - 0.3 - (usb_thin_d + 0.6)) / 2, -e, -e]) cube([usb_thin_d + 0.6, 6 + 2 * e, usb_thin_d + 1]);
+    }
 }
 
 module feet_recesses(r) {
@@ -466,3 +479,4 @@ else if (part == "plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) plate
 else if (part == "cone") translate([0, 0, 12]) rotate([180, 0, 0]) cone();
 else if (part == "inlay") prem_inlay();
 else if (part == "lens") prem_lens();
+else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
