@@ -40,15 +40,19 @@ peg_pos_load = [[-8, 4], [8, 4]];                     // in the load block, from
 nfc = [24, 48, 8];      // Unit NFC; Grove at the +Y end
 nfc_window = 16.8;      // antenna centre, from the -Y end
 hub = [24, 32, 8];      // Hub; input at the +Y end, three outputs on top
-atom = [24, 24, 9.5];   // AtomS3 Lite; USB-C on one edge, Grove underneath, button on top
+atom = [24, 24, 9.5];   // AtomS3 Lite; USB-C and below it Grove on one edge, button on top
 
-// Atom at the back wall: lies on a pedestal, USB-C edge against the wall, so a cable plugs
-// straight in from behind; the Grove plug points down into a gap in the pedestal. Port
-// positions are not measured yet, so the openings are generous (see part = "atom_fit").
-atom_ped_h = 14;        // pedestal top above the floor; room for the Grove plug and its bend
-atom_usb_open = [16, 12];   // opening in the wall for the USB-C plug, centred on the edge
-atom_grove_open = [16, 14]; // gap in the pedestal under the Atom
-atom_hold_h = 5;        // side walls that keep the Atom in place
+// Atom near the back wall: it lies on a pedestal with its port edge towards the wall, a gap
+// in front of that edge. A tunnel, closed on top and at the sides but open below, leads from
+// an opening in the wall to the USB-C socket: any cable plugs in from behind. The Grove plug
+// sits under the USB plug; its cable turns down through the open bottom of the gap and runs
+// to the hub inside. Port heights are estimates (see part = "atom_fit").
+atom_ped_h = 10;        // pedestal top above the floor
+atom_gap = 14;          // port edge to the inner face of the wall: Grove plug and its bend
+atom_usb_z = 6.5;       // centre of the USB-C socket above the Atom's underside (estimate)
+atom_usb_open = [16, 12];   // wall opening and tunnel, wide enough for thick plugs
+atom_tunnel_t = 1.6;
+atom_hold_h = 5;        // walls that keep the Atom in place
 
 // ---------- common dimensions
 
@@ -174,48 +178,59 @@ module inside() {
     if (variant != "lean") cable_guides();
 }
 
-// Atom mount against a wall whose inner face is the plane y = 0, Atom towards -Y.
-// Pedestal stands on z = 0 (top of the floor).
+// Atom mount in front of a wall whose inner face is the plane y = 0; the Atom lies towards -Y
+// with its port edge at y = -atom_gap. Everything stands on z = 0 (top of the floor).
 module atom_back_mount() {
     w = atom[0] + 2 * fit;
     d = atom[1] + fit;
     t = 2;
-    translate([-w / 2 - t, -d - t, 0]) difference() {
-        union() {
-            // Pedestal: top with a gap for the Grove plug, sides, open towards the inside (-Y)
-            translate([0, 0, atom_ped_h - t]) cube([w + 2 * t, d + t, t]);
-            cube([t, d + t, atom_ped_h]);
-            translate([w + t, 0, 0]) cube([t, d + t, atom_ped_h]);
-            // Walls left, right and in front that hold the Atom
-            translate([0, 0, atom_ped_h - e]) {
-                cube([t, d + t, atom_hold_h]);
-                translate([w + t, 0, 0]) cube([t, d + t, atom_hold_h]);
-                cube([w + 2 * t, t, atom_hold_h * 0.6]);
-            }
+    edge = -atom_gap;
+    usb_c = atom_ped_h + atom_usb_z;
+    // Pedestal under the Atom, open below so cables can pass
+    translate([-w / 2 - t, edge - d - t, 0]) {
+        translate([0, 0, atom_ped_h - t]) cube([w + 2 * t, d + t, t]);
+        cube([t, d + t, atom_ped_h]);
+        translate([w + t, 0, 0]) cube([t, d + t, atom_ped_h]);
+        // Walls left, right and behind that hold the Atom; none at the port edge
+        translate([0, 0, atom_ped_h - e]) {
+            cube([t, d + t, atom_hold_h]);
+            translate([w + t, 0, 0]) cube([t, d + t, atom_hold_h]);
+            cube([w + 2 * t, t, atom_hold_h * 0.6]);
         }
-        translate([t + w / 2 - atom_grove_open[0] / 2, t + d / 2 - atom_grove_open[1] / 2, atom_ped_h - t - 1])
-            cube([atom_grove_open[0], atom_grove_open[1], t + 2]);
+    }
+    // Tunnel from the wall to the USB socket: top and sides, no bottom. The sides reach down to
+    // the floor, so they print on something; the Grove cable drops between them.
+    ow = atom_usb_open[0];
+    oh = atom_usb_open[1];
+    tt = atom_tunnel_t;
+    top = usb_c + oh / 2;
+    translate([-ow / 2 - tt, edge, 0]) difference() {
+        cube([ow + 2 * tt, atom_gap + e, top + tt]);
+        translate([tt, -e, -e]) cube([ow, atom_gap + 3 * e, top + e]);
     }
 }
 
-// Cut-out in the wall for the USB-C plug; wall inner face at y = 0, outer towards +Y
+// Opening in the wall for the USB-C plug; wall inner face at y = 0, outer towards +Y
 module atom_usb_cut(wall_t) {
-    translate([-atom_usb_open[0] / 2, -1, atom_ped_h + atom[2] / 2 - atom_usb_open[1] / 2])
+    translate([-atom_usb_open[0] / 2, -1, atom_ped_h + atom_usb_z - atom_usb_open[1] / 2])
         cube([atom_usb_open[0], wall_t + 2, atom_usb_open[1]]);
 }
 
 // Test piece: a stretch of back wall with floor and the Atom mount
 module atom_fit() {
     len = 60;
-    h = atom_ped_h + atom[2] + 6;
+    h = atom_ped_h + atom[2] + 8;
+    depth = atom_gap + atom[1] + 8;
     difference() {
         union() {
-            translate([-len / 2, -atom[1] - 12, 0]) cube([len, atom[1] + 12 + wall, floor_t]);
+            translate([-len / 2, -depth, 0]) cube([len, depth + wall, floor_t]);
             translate([-len / 2, 0, 0]) cube([len, wall, floor_t + h]);
         }
         translate([0, 0, floor_t]) atom_usb_cut(wall);
-        translate([len / 2 - 4, wall - 0.6, floor_t + h - 8]) rotate([90, 0, 180])
+        translate([len / 2 - 4, wall - 0.6, floor_t + h - 7]) rotate([90, 0, 180])
             linear_extrude(1) text("USB", size = 5, font = "Liberation Sans:style=Bold");
+        // Slot in the floor under the gap, so the Grove cable can be checked from below
+        translate([-8, -atom_gap + 1, -e]) cube([16, atom_gap - 2, floor_t + 2 * e]);
     }
     translate([0, 0, floor_t - e]) atom_back_mount();
 }
