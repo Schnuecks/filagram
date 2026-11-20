@@ -13,6 +13,7 @@
 // part = "plate"     spool plate, printed upside down
 // part = "cone"      centring cone for the spool hole
 // part = "inlay"     tag mark inlay (premium only), in a second colour
+// part = "guide_demo"  one cable holder with a cable in it, to show how it holds
 // part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
 //
 // In all variants the plate rests only on the load block of the Mini Scales unit, its rim
@@ -151,14 +152,16 @@ module hub_mount() {
     translate([hub_pos[0], hub_pos[1], floor_t - e]) pocket_walls(hub[0], hub[1], 4, fit);
 }
 
-// Open clip for a Grove cable: two posts with lips at the top. The cable is pressed in from
-// above and snaps past the lips; no plug has to pass anything.
+// Cable holder: two hooks 8 mm apart, one reaching over the cable from the left, one from the
+// right. The cable goes in at a slant and is pulled straight; then a hook always lies over it.
+// The undersides of the hooks slope at 45 degrees, so they print without support.
 grove_cable_d = 4.2;
 module cable_guide() {
-    g = grove_cable_d / 2;
-    h = 4 + grove_cable_d;
-    for (m = [0, 1]) mirror([m, 0, 0]) translate([0, 1.5, 0]) rotate([90, 0, 0]) linear_extrude(3)
-        polygon([[g, 0], [g + 2, 0], [g + 2, h], [g + 0.2, h], [g - 0.8, h - 1], [g - 0.8, h - 1.6], [g, h - 2.4]]);
+    r = grove_cable_d / 2;
+    h = grove_cable_d + 4.4;
+    for (side = [[-1, -4], [1, 4]]) mirror([side[0] > 0 ? 1 : 0, 0, 0]) translate([0, side[1] * (side[0] > 0 ? 1 : 1) + 1.5, 0])
+        rotate([90, 0, 0]) linear_extrude(3)
+            polygon([[-r - 2, 0], [-r, 0], [-r, h - 1.2 - (r + 0.5)], [0.5, h - 1.2], [0.5, h], [-r - 2, h]]);
 }
 
 module cable_guides() {
@@ -475,4 +478,8 @@ else if (part == "plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) plate
 // Upside down: the flat top on the bed, the peg pointing up
 else if (part == "cone") translate([0, 0, 12]) rotate([180, 0, 0]) cone();
 else if (part == "inlay") prem_inlay();
+else if (part == "guide_demo") {
+    color("gainsboro") { cable_guide(); translate([-15, -12, -1]) cube([30, 24, 1]); }
+    color("crimson") translate([0, 14, grove_cable_d / 2]) rotate([90, 0, 0]) cylinder(d = grove_cable_d - 0.2, h = 28, $fn = 32);
+}
 else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
