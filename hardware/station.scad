@@ -314,28 +314,51 @@ module prem_base() {
     inside();
 }
 
-// Atom pocket on the backpack: x centred, from bp_atom_y0 towards +Y
-bp_w = atom[0] + 2 * fit + 2 * wall;
+// Backpack: a tongue that grows out of the back of the base, with the same taper. The Atom
+// is sunk into it and stands 2 mm proud; a rounded bay behind its port edge takes the plugs,
+// a shaft in the floor of the bay takes the Grove cable down into the base.
 bp_atom_y1 = bp_atom_y0 + atom[1] + fit;            // port edge
-bp_y1 = bp_atom_y1 + bp_shaft[1] + wall;            // back end of the backpack
+bp_bay_len = 16;                                     // bay behind the port edge
+bp_y1 = bp_atom_y1 + bp_bay_len + 4;                 // back end of the tongue
+bp_w = atom[0] + 2 * fit + 2 * 5;                    // tongue width at the top
+bp_top = bp_h + atom[2] - 2;                         // tongue top; the Atom stands 2 mm proud
+
+// Footprint: the round base plus a tongue of constant width with round back corners, joined
+// by a fillet; only the part outside the base shows.
+bp_fillet = 14;
+module tongue_2d(inset = 0) {
+    offset(r = -inset) offset(r = -bp_fillet) offset(r = bp_fillet) union() {
+        circle(d = prem_bottom_d, $fn = 180);
+        hull() {
+            translate([-bp_w / 2, prem_bottom_d / 2 - 20]) square([bp_w, 1]);
+            for (x = [-bp_w / 2 + 10, bp_w / 2 - 10]) translate([x, bp_y1 - 10]) circle(r = 10, $fn = 64);
+        }
+    }
+}
 
 module backpack() {
-    // Solid block from inside the round wall to behind the shaft
-    translate([-bp_w / 2, prem_bottom_d / 2 - 14, 0]) rounded_box([bp_w, bp_y1 - (prem_bottom_d / 2 - 14), bp_h], 4);
-    // Walls left, right and in front of the Atom; open at the port edge
-    translate([-bp_w / 2, bp_atom_y0 - wall, bp_h - e]) {
-        cube([wall, atom[1] + fit + wall, atom_hold_h]);
-        translate([bp_w - wall, 0, 0]) cube([wall, atom[1] + fit + wall, atom_hold_h]);
-        cube([bp_w, wall, atom_hold_h]);
+    difference() {
+        // Upright sides from the filleted footprint; round edge on top
+        union() {
+            linear_extrude(bp_top - 1.5) tongue_2d(0);
+            translate([0, 0, bp_top - 1.5 - e]) linear_extrude(0.75 + e) tongue_2d(0.25);
+            translate([0, 0, bp_top - 0.75 - e]) linear_extrude(0.75 + e) tongue_2d(0.75);
+        }
+        // Keep the inside of the base free
+        translate([0, 0, floor_t]) prem_shell(inset = wall, h = rim_h);
     }
 }
 
 module backpack_cuts() {
-    // Shaft behind the port edge, down to the channel
-    translate([-bp_shaft[0] / 2, bp_atom_y1 + 0.5, floor_t]) cube([bp_shaft[0], bp_shaft[1] - 0.5, bp_h]);
+    // Pocket the Atom sinks into, open towards the bay
+    translate([-atom[0] / 2 - fit, bp_atom_y0, bp_h]) rounded_box([atom[0] + 2 * fit, atom[1] + fit + 1, 20], 1.5);
+    // Bay behind the port edge for the USB-C and Grove plugs, open at the back
+    translate([-9, bp_atom_y1 - 1, bp_h]) rounded_box([18, bp_bay_len + 20, 20], 3);
+    // Shaft in the floor of the bay, down to the channel
+    translate([-bp_shaft[0] / 2, bp_atom_y1 + 1, floor_t]) rounded_box([bp_shaft[0], bp_shaft[1], bp_h], 2);
     // Channel from the shaft through the round wall into the base, 45 degree roof
-    translate([0, bp_atom_y1 + bp_shaft[1], floor_t]) rotate([90, 0, 0])
-        linear_extrude(bp_atom_y1 + bp_shaft[1] - (prem_bottom_d / 2 - 14) + 4)
+    translate([0, bp_atom_y1 + 1 + bp_shaft[1], floor_t]) rotate([90, 0, 0])
+        linear_extrude(bp_atom_y1 + 1 + bp_shaft[1] - (prem_bottom_d / 2 - 2 * wall - 6))
             house(bp_channel[0], bp_channel[1], bottom = -e);
 }
 
