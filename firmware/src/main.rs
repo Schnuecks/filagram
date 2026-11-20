@@ -2,7 +2,9 @@
 //!
 //! Board: M5Stack AtomS3 Lite (C124). The Grove cable from the unit plugs into the Grove
 //! socket of the Atom: SDA on G2, SCL on G1, 5 V and GND come from the socket. Nothing is
-//! soldered. The other pin order is found too.
+//! soldered. The other pin order is found too. With the Hub (U006) on the Atom's socket the
+//! scale and the Unit NFC (U216) share the bus; the scan at start names both and reads the
+//! identity of the NFC chip.
 //!
 //! Zero: with the spool plate on and no spool, press the button on top of the Atom. The
 //! zero is stored in flash and used after every start, so a spool may lie on the scale
@@ -50,6 +52,13 @@ const STARTUP_MS: u32 = 500;
 /// Marks the settings record at the start of the nvs partition ("SPS1"). The firmware
 /// keeps its own record there; nothing else on the board uses that partition.
 const SETTINGS_MAGIC: u32 = 0x5350_5331;
+/// ST25R3916 in the M5Stack Unit NFC (U216); its I2C address is fixed.
+const NFC_ADDRESS: u8 = 0x50;
+/// Mode byte of a register read; the register address goes in the low six bits.
+const NFC_READ: u8 = 0x40;
+const NFC_REG_IC_IDENTITY: u8 = 0x3f;
+/// IC type in bits 7..3 of the identity register.
+const NFC_IC_TYPE: u8 = 0b00101;
 
 /// `println!` with a carriage return, so serial consoles start each line at the left.
 macro_rules! line {
@@ -87,16 +96,27 @@ fn main() -> ! {
             };
             print!("scan SDA={} SCL={}:", if swap { 1 } else { 2 }, if swap { 2 } else { 1 });
             let mut any = false;
+            let mut nfc_seen = false;
+            // A one-byte read only probes the address. A write would hand the ST25R3916 a mode
+            // byte, and most of those are commands.
             for addr in 0x08u8..0x78 {
-                if i2c.write(addr, &[0xfe]).is_ok() {
-                    print!(" 0x{:02x}", addr);
+                if i2c.read(addr, &mut [0u8]).is_ok() {
+                    print!(" 0x{:02x}{}", addr, device_name(addr));
                     any = true;
                     if addr == ADDRESS {
                         found_unit = Some(swap);
                     }
+                    if addr == NFC_ADDRESS {
+                        nfc_seen = true;
+                    }
                 }
             }
             line!("{}", if any { "" } else { " nothing" });
+            if nfc_seen {
+                report_nfc(&mut i2c);
+            } else if any {
+                line!("NFC: nothing at 0x{:02x}; check the Grove cable from the hub to the Unit NFC", NFC_ADDRESS);
+            }
         }
         if let Some(swap) = found_unit {
             break swap;
@@ -181,6 +201,32 @@ fn main() -> ! {
 }
 
 type Scale<'a> = MiniScales<I2c<'a, esp_hal::Blocking>>;
+
+/// Name of a device the station expects at this address, for the bus scan.
+fn device_name(addr: u8) -> &'static str {
+    match addr {
+        ADDRESS => " (Mini Scales)",
+        NFC_ADDRESS => " (Unit NFC)",
+        _ => "",
+    }
+}
+
+/// Reads the IC identity register of the ST25R3916 and prints whether the chip answers as one.
+fn report_nfc(i2c: &mut I2c<'_, esp_hal::Blocking>) {
+    let mut id = [0u8];
+    match i2c.write_read(NFC_ADDRESS, &[NFC_READ | NFC_REG_IC_IDENTITY], &mut id) {
+        Ok(()) => {
+            let ic_type = id[0] >> 3;
+            let revision = id[0] & 0x07;
+            if ic_type == NFC_IC_TYPE {
+                line!("NFC: ST25R3916 found, revision {} (identity 0x{:02x})", revision, id[0]);
+            } else {
+                line!("NFC: answers at 0x{:02x} but identity 0x{:02x} is no ST25R3916", NFC_ADDRESS, id[0]);
+            }
+        }
+        Err(e) => line!("NFC: identity read failed: {:?}", e),
+    }
+}
 
 /// The current raw value becomes zero.
 fn tare(scale: &mut Scale<'_>, delay: &Delay) -> i32 {
