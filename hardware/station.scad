@@ -2,8 +2,8 @@
 //
 // variant = "lean"     least filament: a skeleton of pads and struts, a spoked plate
 // variant = "solid"    closed round base with a pod for the Atom, plain plate
-// variant = "premium"  tapered base under an overhanging plate, flat front with the Atom
-//                      behind a press panel, tag mark as an inlay in a second colour
+// variant = "premium"  tapered base under an overhanging plate, flat front, the Atom in an
+//                      open backpack at the back, tag mark as an inlay in a second colour
 //
 // part = "assembly"  everything in place, with stand-ins for the M5Stack parts
 // part = "exploded"  the same, pulled apart
@@ -13,9 +13,7 @@
 // part = "plate"     spool plate, printed upside down
 // part = "cone"      centring cone for the spool hole
 // part = "inlay"     tag mark inlay (premium only), in a second colour
-// part = "lens"      light pipe for the Atom's LED (premium only), in clear or white
 // part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
-// part = "atom_fit"  test piece: back wall with the Atom mount, to check the port openings
 //
 // In all variants the plate rests only on the load block of the Mini Scales unit, its rim
 // 1 mm above overload stops of the base. The NFC reader sits on a pedestal just under the
@@ -42,20 +40,15 @@ nfc_window = 16.8;      // antenna centre, from the -Y end
 hub = [24, 32, 8];      // Hub; input at the +Y end, three outputs on top
 atom = [24, 24, 9.5];   // AtomS3 Lite; USB-C and below it Grove on one edge, button on top
 
-// Atom near the back wall: it lies on a pedestal with its port edge towards the wall, a gap
-// in front of that edge. A tunnel leads from an opening in the wall to the USB-C socket: any
-// cable plugs in from behind. The Grove plug sits under the USB plug; its cable drops in the
-// gap and leaves through an opening low in a tunnel side. Tunnel and opening have 45 degree
-// roofs and the pedestal is solid, so nothing needs support. Port heights are estimates
-// (see part = "atom_fit").
-atom_ped_h = 4;         // pedestal top above the floor; keeps the tunnel roof under the plate
-atom_gap = 14;          // port edge to the inner face of the wall: Grove plug and its bend
-atom_usb_z = 6.5;       // centre of the USB-C socket above the Atom's underside (estimate)
-atom_usb_w = 16;        // tunnel and wall opening: wide enough for thick plugs ...
-atom_usb_side = 4.5;    // ... and this high above the socket centre at the sides, then a roof
-atom_tunnel_t = 1.6;
+// Premium: the Atom lies in an open backpack behind the plate, button and LED on top, port
+// edge facing out: USB-C plugs in freely from behind. Right behind the port edge a shaft
+// takes the Grove cable down into a channel that leads into the base. The backpack is solid,
+// shaft and channel have 45 degree roofs or none, so nothing needs support.
+bp_h = 12;              // top of the backpack block; the Atom lies on it
+bp_atom_y0 = 91;        // Atom pocket starts here, clear of the plate (radius 89)
+bp_shaft = [12, 10];    // shaft for the Grove cable behind the port edge: width, depth
+bp_channel = [8, 5];    // channel to the base: width, height of its sides under the roof
 atom_hold_h = 5;        // walls that keep the Atom in place
-atom_cable_exit = [9, 5];   // Grove cable exit low in each tunnel side: width, height to the roof
 
 // ---------- common dimensions
 
@@ -91,11 +84,6 @@ prem_bottom_d = 148;            // base tapers from this at the floor ...
 prem_top_d = 170;               // ... to this under the plate
 prem_plate_d = 178;             // plate overhangs the base: it seems to float
 prem_front_y = -68;             // flat front face
-prem_tab = 14;                  // press panel over the Atom's button
-prem_hinge = 1.2;               // panel hinge left after the groove from inside
-lens_d = 4.8;                   // light pipe: flange behind the panel ...
-lens_t = 1.4;
-lens_tip_d = 2.8;               // ... and the tip that fills the hole, flush outside
 
 // ---------- helpers
 
@@ -184,59 +172,6 @@ module inside() {
 // Cross-section of tunnel and wall opening: walls up to `side`, then a 45 degree roof
 module house(w, side, bottom = 0) {
     polygon([[-w / 2, bottom], [w / 2, bottom], [w / 2, side], [0, side + w / 2], [-w / 2, side]]);
-}
-
-// Atom mount in front of a wall whose inner face is the plane y = 0; the Atom lies towards -Y
-// with its port edge at y = -atom_gap. Everything stands on z = 0 (top of the floor).
-module atom_back_mount() {
-    w = atom[0] + 2 * fit;
-    d = atom[1] + fit;
-    t = 2;
-    edge = -atom_gap;
-    side = atom_ped_h + atom_usb_z + atom_usb_side;
-    tt = atom_tunnel_t;
-    // Solid pedestal with walls left, right and behind; none at the port edge
-    translate([-w / 2 - t, edge - d - t, 0]) {
-        cube([w + 2 * t, d + t, atom_ped_h]);
-        translate([0, 0, atom_ped_h - e]) {
-            cube([t, d + t, atom_hold_h]);
-            translate([w + t, 0, 0]) cube([t, d + t, atom_hold_h]);
-            cube([w + 2 * t, t, atom_hold_h * 0.6]);
-        }
-    }
-    // Tunnel from the wall to the USB socket, open below
-    difference() {
-        rotate([90, 0, 0]) linear_extrude(atom_gap + e)
-            house(atom_usb_w + 2 * tt, side + tt * (sqrt(2) - 1));
-        translate([0, e, 0]) rotate([90, 0, 0]) linear_extrude(atom_gap + 3 * e)
-            house(atom_usb_w, side, bottom = -1);
-        // Exits for the Grove cable, low in both sides
-        for (sx = [-1, 1]) translate([sx * (atom_usb_w / 2 + tt / 2), -atom_gap / 2, 0]) rotate([90, 0, 90])
-            linear_extrude(tt + 2, center = true) house(atom_cable_exit[0], atom_cable_exit[1], bottom = -1);
-    }
-}
-
-// Opening in the wall for the USB-C plug; wall inner face at y = 0, outer towards +Y
-module atom_usb_cut(wall_t) {
-    translate([0, wall_t + 1, 0]) rotate([90, 0, 0]) linear_extrude(wall_t + 2)
-        house(atom_usb_w, atom_ped_h + atom_usb_z + atom_usb_side, bottom = atom_ped_h + atom_usb_z - atom_usb_side);
-}
-
-// Test piece: a stretch of back wall with floor and the Atom mount
-module atom_fit() {
-    len = 60;
-    h = rim_h - floor_t;    // as high as the wall of the base
-    depth = atom_gap + atom[1] + 8;
-    difference() {
-        union() {
-            translate([-len / 2, -depth, 0]) cube([len, depth + wall, floor_t]);
-            translate([-len / 2, 0, 0]) cube([len, wall, floor_t + h]);
-        }
-        translate([0, 0, floor_t]) atom_usb_cut(wall);
-        translate([len / 2 - 4, wall - 0.6, floor_t + h - 7]) rotate([90, 0, 180])
-            linear_extrude(1) text("USB", size = 5, font = "Liberation Sans:style=Bold");
-    }
-    translate([0, 0, floor_t - e]) atom_back_mount();
 }
 
 // ---------- lean: pads and struts
@@ -351,9 +286,6 @@ module solid_plate() {
 
 // ---------- premium: tapered base, flat front, Atom inside behind a press panel
 
-// The Atom stands behind the front with its button face forwards; ports to +X
-prem_atom = [0, prem_front_y + wall + fit];   // centre of its front face
-
 module prem_shell(inset = 0, h = rim_h) {
     // Tapered round body cut flat at the front
     intersection() {
@@ -369,37 +301,42 @@ module prem_base() {
                 prem_shell();
                 translate([0, 0, floor_t]) prem_shell(inset = wall, h = rim_h);
             }
+            backpack();
         }
-        // Press panel: a tongue cut free on three sides, hinged at the bottom
-        translate([-prem_tab / 2, prem_front_y - 1, floor_t + atom[1] / 2 - prem_tab / 2]) difference() {
-            cube([prem_tab, wall + 2, prem_tab]);
-            translate([0.8, -e, -1]) cube([prem_tab - 1.6, wall + 2 + 2 * e, prem_tab - 0.8 + 1]);
-        }
-        // Groove from inside along the bottom of the panel, so it bends there
-        translate([-prem_tab / 2, prem_front_y + prem_hinge, floor_t + atom[1] / 2 - prem_tab / 2 - 1])
-            cube([prem_tab, wall, 2]);
-        // Light pipe through the middle of the panel: hole for its tip, seat for its flange.
-        // The flange rests on the button, so the pipe also passes the press on.
-        translate([0, prem_front_y - 1, floor_t + atom[1] / 2]) rotate([-90, 0, 0]) {
-            cylinder(d = lens_tip_d + 0.2, h = wall + 2, $fn = 32);
-            translate([0, 0, 1 + wall - lens_t]) cylinder(d = lens_d + 0.2, h = lens_t + 1, $fn = 48);
-        }
+        backpack_cuts();
         // Shadow line around the body
         translate([0, 0, rim_h - 7]) difference() {
             cylinder(d = prem_top_d + 2, h = 1.2, $fn = 180);
             translate([0, 0, -e]) cylinder(d = prem_bottom_d + (prem_top_d - prem_bottom_d) * (rim_h - 7) / rim_h - 1.6, h = 2, $fn = 180);
         }
-        // USB-C cable exit at the back
-        usb_notch(prem_bottom_d / 2);
         feet_recesses(prem_bottom_d / 2 - 12);
     }
     inside();
-    // Atom holder: stands upright behind the press panel, ports to +X
-    translate([prem_atom[0], prem_atom[1], floor_t - e]) difference() {
-        translate([-atom[0] / 2 - fit - 2, 0, 0]) cube([atom[0] + 2 * fit + 4, atom[2] + 2 * fit + 2, 10]);
-        translate([-atom[0] / 2 - fit, -e, -e]) cube([atom[0] + 2 * fit, atom[2] + 2 * fit, 11]);
-        translate([atom[0] / 2 - 2, -e, -e]) cube([10, atom[2] + 2 * fit, 11]);   // open at the ports
+}
+
+// Atom pocket on the backpack: x centred, from bp_atom_y0 towards +Y
+bp_w = atom[0] + 2 * fit + 2 * wall;
+bp_atom_y1 = bp_atom_y0 + atom[1] + fit;            // port edge
+bp_y1 = bp_atom_y1 + bp_shaft[1] + wall;            // back end of the backpack
+
+module backpack() {
+    // Solid block from inside the round wall to behind the shaft
+    translate([-bp_w / 2, prem_bottom_d / 2 - 14, 0]) rounded_box([bp_w, bp_y1 - (prem_bottom_d / 2 - 14), bp_h], 4);
+    // Walls left, right and in front of the Atom; open at the port edge
+    translate([-bp_w / 2, bp_atom_y0 - wall, bp_h - e]) {
+        cube([wall, atom[1] + fit + wall, atom_hold_h]);
+        translate([bp_w - wall, 0, 0]) cube([wall, atom[1] + fit + wall, atom_hold_h]);
+        cube([bp_w, wall, atom_hold_h]);
     }
+}
+
+module backpack_cuts() {
+    // Shaft behind the port edge, down to the channel
+    translate([-bp_shaft[0] / 2, bp_atom_y1 + 0.5, floor_t]) cube([bp_shaft[0], bp_shaft[1] - 0.5, bp_h]);
+    // Channel from the shaft through the round wall into the base, 45 degree roof
+    translate([0, bp_atom_y1 + bp_shaft[1], floor_t]) rotate([90, 0, 0])
+        linear_extrude(bp_atom_y1 + bp_shaft[1] - (prem_bottom_d / 2 - 14) + 4)
+            house(bp_channel[0], bp_channel[1], bottom = -e);
 }
 
 module prem_plate() {
@@ -416,11 +353,6 @@ module prem_plate() {
         }
     }
     plate_pegs();
-}
-
-module prem_lens() {
-    cylinder(d = lens_d, h = lens_t, $fn = 48);
-    translate([0, 0, lens_t - e]) cylinder(d = lens_tip_d, h = wall - lens_t + e, $fn = 32);
 }
 
 module prem_inlay() {
@@ -519,10 +451,8 @@ module parts() {
     }
     color("steelblue") translate([-tag_r - nfc[0] / 2, nfc_y0, nfc_top - nfc[2]]) cube(nfc);
     color("seagreen") translate([hub_pos[0] - hub[0] / 2, hub_pos[1], floor_t]) cube(hub);
-    if (variant == "premium")
-        color("white") translate([0, prem_front_y + wall, floor_t + atom[1] / 2]) rotate([90, 0, 0]) prem_lens();
     color("darkorange")
-        if (variant == "premium") translate([-atom[0] / 2, prem_atom[1] + fit, floor_t]) cube([atom[0], atom[2], atom[1]]);
+        if (variant == "premium") translate([-atom[0] / 2, bp_atom_y0, bp_h]) cube(atom);
         else translate([-atom[0] / 2, pod_y0, floor_t]) cube(atom);
 }
 
@@ -552,6 +482,4 @@ else if (part == "plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) plate
 // Upside down: the flat top on the bed, the peg pointing up
 else if (part == "cone") translate([0, 0, 12]) rotate([180, 0, 0]) cone();
 else if (part == "inlay") prem_inlay();
-else if (part == "lens") prem_lens();
-else if (part == "atom_fit") atom_fit();
 else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
