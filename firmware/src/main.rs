@@ -101,8 +101,8 @@ const NFC_INIT_RETRY_MS: u32 = 200;
 /// `println!` with a carriage return, so serial consoles start each line at the left.
 macro_rules! line {
     ($($arg:tt)*) => {{
-        print!($($arg)*);
-        print!("\r\n");
+        // One print per line: esp-println locks each call, so the cores cannot mix lines
+        print!("{}\r\n", format_args!($($arg)*));
     }};
 }
 
@@ -153,7 +153,7 @@ fn main() -> ! {
             } else {
                 i2c.with_sda(peripherals.GPIO2.reborrow()).with_scl(peripherals.GPIO1.reborrow())
             };
-            print!("scan SDA={} SCL={}:", if swap { 1 } else { 2 }, if swap { 2 } else { 1 });
+            let mut found_list = String::new();
             let mut any = false;
             let mut nfc_identity = None;
             // A one-byte read only probes the address. A write would hand the ST25R3916 a mode
@@ -168,14 +168,19 @@ fn main() -> ! {
                     i2c.read(addr, &mut [0u8]).is_ok()
                 };
                 if found {
-                    print!(" 0x{:02x}{}", addr, device_name(addr));
+                    let _ = write!(found_list, " 0x{:02x}{}", addr, device_name(addr));
                     any = true;
                     if addr == ADDRESS {
                         found_unit = Some(swap);
                     }
                 }
             }
-            line!("{}", if any { "" } else { " nothing" });
+            line!(
+                "scan SDA={} SCL={}:{}",
+                if swap { 1 } else { 2 },
+                if swap { 2 } else { 1 },
+                if any { found_list.as_str() } else { " nothing" }
+            );
             if let Some(id) = nfc_identity {
                 report_nfc(id);
             } else if any {
@@ -279,17 +284,14 @@ fn main() -> ! {
             }
             // Again, now that the zero may have moved
             let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
-            print!("{:.1} g  (raw={} spread={:.1} g)", grams, raw, spread_g);
+            let filament = spool.as_ref().map(|s| filament_text(s, grams)).unwrap_or_default();
+            line!("{:.1} g  (raw={} spread={:.1} g){}", grams, raw, spread_g, filament);
             let uptime_s = (esp_hal::time::Instant::now().duration_since_epoch().as_millis() / 1000) as u32;
             state::update(|s| {
                 s.weight = Some(grams);
                 s.spread = spread_g;
                 s.uptime_s = uptime_s;
             });
-            if let Some(spool) = &spool {
-                print_filament(spool, grams);
-            }
-            line!("");
         }
 
         let pressed = scale.button_pressed().unwrap_or(false);
@@ -346,9 +348,7 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
         });
         return;
     };
-    print!("NFC: tag ");
-    print_hex(&uid);
-    line!("");
+    line!("NFC: tag {}", Hex(&uid));
     let info = match nfc.system_info(&uid) {
         Ok(info) => info,
         Err(e) => {
@@ -369,9 +369,7 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
         Ok(len) => {
             line!("NFC: memory, {} bytes:", len);
             for (i, row) in memory[..len].chunks(16).enumerate() {
-                print!("  {:03x}: ", i * 16);
-                print_hex(row);
-                line!("");
+                line!("  {:03x}: {}", i * 16, Hex(row));
             }
             *spool = print_openprinttag(&memory[..len], &uid);
             let shown = spool.clone();
@@ -387,23 +385,25 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
 }
 
 /// Filament on the scale: the weight less the empty spool, against the full and the tag's
-/// own remaining weight.
-fn print_filament(spool: &Spool, grams: f32) {
+/// own remaining weight; appended to the weight line.
+fn filament_text(spool: &Spool, grams: f32) -> String {
+    let mut t = String::new();
     let (Some(container), Some(filament)) = (spool.container, spool.filament(grams)) else {
-        print!("  filament: empty spool weight unknown");
-        return;
+        t.push_str("  filament: empty spool weight unknown");
+        return t;
     };
     if filament < -FILAMENT_TOLERANCE_G {
-        print!("  filament: scale shows less than the empty spool ({:.0} g)", container);
-        return;
+        let _ = write!(t, "  filament: scale shows less than the empty spool ({:.0} g)", container);
+        return t;
     }
-    print!("  filament {:.0} g", filament.max(0.0));
+    let _ = write!(t, "  filament {:.0} g", filament.max(0.0));
     if let Some(full) = spool.full.filter(|&f| f > 0.0) {
-        print!(" of {:.0} g ({:.0} %)", full, (filament.max(0.0) / full * 100.0).min(999.0));
+        let _ = write!(t, " of {:.0} g ({:.0} %)", full, (filament.max(0.0) / full * 100.0).min(999.0));
     }
     if let Some(tag) = spool.tag_remaining {
-        print!(", tag says {:.0} g", tag);
+        let _ = write!(t, ", tag says {:.0} g", tag);
     }
+    t
 }
 
 /// Decodes the memory as OpenPrintTag, prints its fields and returns the spool weights.
@@ -426,16 +426,11 @@ fn print_openprinttag(memory: &[u8], uid: &Uid) -> Option<Spool> {
             continue;
         }
         for field in &section.fields {
-            print!("OPT: [{}] {}: ", name, field.def.name);
-            print_value(&field.value);
-            line!("{}{}", if field.def.unit.is_some() { " " } else { "" }, field.def.unit.unwrap_or(""));
+            let unit = field.def.unit.map(|u| (" ", u)).unwrap_or(("", ""));
+            line!("OPT: [{}] {}: {}{}{}", name, field.def.name, Value(&field.value), unit.0, unit.1);
         }
         for raw in &section.unknown {
-            print!("OPT: [{}] unknown ", name);
-            print_hex(&raw.key);
-            print!(": ");
-            print_hex(&raw.value);
-            line!("");
+            line!("OPT: [{}] unknown {}: {}", name, Hex(&raw.key), Hex(&raw.value));
         }
     }
     if let Some(remaining) = tag.remaining_weight() {
@@ -512,39 +507,48 @@ fn lookup_empty_spool(brand: &str, material: Option<&str>, filament_g: f32) -> O
     (!material.is_empty()).then(|| find(&material)).flatten().or_else(|| find(""))
 }
 
-fn print_value(value: &FieldValue) {
-    let item = |e: &openprinttag::EnumValue| match e.name {
-        Some(n) => print!("{}", n),
-        None => print!("{}", e.key),
-    };
-    match value {
-        FieldValue::Bool(b) => print!("{}", b),
-        FieldValue::Int(n) | FieldValue::Timestamp(n) => print!("{}", n),
-        // Half floats on the tag: 1.24 is stored as 1.240234375
-        FieldValue::Number(f) => print!("{:.3}", f),
-        FieldValue::String(s) => print!("{:?}", s.as_str()),
-        FieldValue::Bytes(b) => print_hex(b),
-        FieldValue::Uuid(u) => print!("{}", u),
-        FieldValue::Enum(e) => item(e),
-        FieldValue::EnumArray(items) => {
-            for (i, e) in items.iter().enumerate() {
-                if i > 0 {
-                    print!(", ");
+/// A field value as the reference tools print it.
+struct Value<'a>(&'a FieldValue);
+
+impl core::fmt::Display for Value<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let item = |f: &mut core::fmt::Formatter<'_>, e: &openprinttag::EnumValue| match e.name {
+            Some(n) => f.write_str(n),
+            None => write!(f, "{}", e.key),
+        };
+        match self.0 {
+            FieldValue::Bool(b) => write!(f, "{}", b),
+            FieldValue::Int(n) | FieldValue::Timestamp(n) => write!(f, "{}", n),
+            // Half floats on the tag: 1.24 is stored as 1.240234375
+            FieldValue::Number(n) => write!(f, "{:.3}", n),
+            FieldValue::String(s) => write!(f, "{:?}", s.as_str()),
+            FieldValue::Bytes(b) => write!(f, "{}", Hex(b)),
+            FieldValue::Uuid(u) => write!(f, "{}", u),
+            FieldValue::Enum(e) => item(f, e),
+            FieldValue::EnumArray(items) => {
+                for (i, e) in items.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    item(f, e)?;
                 }
-                item(e);
+                Ok(())
             }
+            FieldValue::ColorRgba(c) => write!(f, "#{}", Hex(c)),
+            FieldValue::ColorLab(lab) => write!(f, "{:.3}, {:.3}, {:.3}", lab[0], lab[1], lab[2]),
         }
-        FieldValue::ColorRgba(c) => {
-            print!("#");
-            print_hex(c);
-        }
-        FieldValue::ColorLab(lab) => print!("{:.3}, {:.3}, {:.3}", lab[0], lab[1], lab[2]),
     }
 }
 
-fn print_hex(bytes: &[u8]) {
-    for b in bytes {
-        print!("{:02x}", b);
+/// Bytes as lower case hex without separators.
+struct Hex<'a>(&'a [u8]);
+
+impl core::fmt::Display for Hex<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for b in self.0 {
+            write!(f, "{:02x}", b)?;
+        }
+        Ok(())
     }
 }
 

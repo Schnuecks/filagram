@@ -33,8 +33,7 @@ const WRITE_TRIES: u32 = 3;
 
 macro_rules! line {
     ($($arg:tt)*) => {{
-        print!($($arg)*);
-        print!("\r\n");
+        print!("{}\r\n", format_args!($($arg)*));
     }};
 }
 
@@ -88,9 +87,7 @@ fn main() -> ! {
             handled = None;
             continue;
         };
-        print!("NFC: tag ");
-        print_hex(&uid);
-        line!("");
+        line!("NFC: tag {}", Hex(&uid));
         if handle(&mut nfc, &uid) {
             handled = Some(uid);
         }
@@ -175,8 +172,14 @@ where
     }
 }
 
-fn print_hex(bytes: &[u8]) {
-    for b in bytes {
-        print!("{:02x}", b);
+/// Bytes as lower case hex without separators.
+struct Hex<'a>(&'a [u8]);
+
+impl core::fmt::Display for Hex<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for b in self.0 {
+            write!(f, "{:02x}", b)?;
+        }
+        Ok(())
     }
 }

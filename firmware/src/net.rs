@@ -28,8 +28,7 @@ const HTTP_SOCKETS: usize = 3;
 
 macro_rules! line {
     ($($arg:tt)*) => {{
-        print!($($arg)*);
-        print!("\r\n");
+        print!("{}\r\n", format_args!($($arg)*));
     }};
 }
 
