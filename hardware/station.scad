@@ -15,6 +15,7 @@
 // part = "inlay"     tag mark inlay (premium only), in a second colour
 // part = "lens"      light pipe for the Atom's LED (premium only), in clear or white
 // part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
+// part = "atom_fit"  test piece: back wall with the Atom mount, to check the port openings
 //
 // In all variants the plate rests only on the load block of the Mini Scales unit, its rim
 // 1 mm above overload stops of the base. The NFC reader sits on a pedestal just under the
@@ -39,7 +40,15 @@ peg_pos_load = [[-8, 4], [8, 4]];                     // in the load block, from
 nfc = [24, 48, 8];      // Unit NFC; Grove at the +Y end
 nfc_window = 16.8;      // antenna centre, from the -Y end
 hub = [24, 32, 8];      // Hub; input at the +Y end, three outputs on top
-atom = [24, 24, 9.5];   // AtomS3 Lite; USB-C and Grove on one edge, button on top
+atom = [24, 24, 9.5];   // AtomS3 Lite; USB-C on one edge, Grove underneath, button on top
+
+// Atom at the back wall: lies on a pedestal, USB-C edge against the wall, so a cable plugs
+// straight in from behind; the Grove plug points down into a gap in the pedestal. Port
+// positions are not measured yet, so the openings are generous (see part = "atom_fit").
+atom_ped_h = 14;        // pedestal top above the floor; room for the Grove plug and its bend
+atom_usb_open = [16, 12];   // opening in the wall for the USB-C plug, centred on the edge
+atom_grove_open = [16, 14]; // gap in the pedestal under the Atom
+atom_hold_h = 5;        // side walls that keep the Atom in place
 
 // ---------- common dimensions
 
@@ -163,6 +172,52 @@ module inside() {
     nfc_pedestal(open = variant == "lean");
     hub_mount();
     if (variant != "lean") cable_guides();
+}
+
+// Atom mount against a wall whose inner face is the plane y = 0, Atom towards -Y.
+// Pedestal stands on z = 0 (top of the floor).
+module atom_back_mount() {
+    w = atom[0] + 2 * fit;
+    d = atom[1] + fit;
+    t = 2;
+    translate([-w / 2 - t, -d - t, 0]) difference() {
+        union() {
+            // Pedestal: top with a gap for the Grove plug, sides, open towards the inside (-Y)
+            translate([0, 0, atom_ped_h - t]) cube([w + 2 * t, d + t, t]);
+            cube([t, d + t, atom_ped_h]);
+            translate([w + t, 0, 0]) cube([t, d + t, atom_ped_h]);
+            // Walls left, right and in front that hold the Atom
+            translate([0, 0, atom_ped_h - e]) {
+                cube([t, d + t, atom_hold_h]);
+                translate([w + t, 0, 0]) cube([t, d + t, atom_hold_h]);
+                cube([w + 2 * t, t, atom_hold_h * 0.6]);
+            }
+        }
+        translate([t + w / 2 - atom_grove_open[0] / 2, t + d / 2 - atom_grove_open[1] / 2, atom_ped_h - t - 1])
+            cube([atom_grove_open[0], atom_grove_open[1], t + 2]);
+    }
+}
+
+// Cut-out in the wall for the USB-C plug; wall inner face at y = 0, outer towards +Y
+module atom_usb_cut(wall_t) {
+    translate([-atom_usb_open[0] / 2, -1, atom_ped_h + atom[2] / 2 - atom_usb_open[1] / 2])
+        cube([atom_usb_open[0], wall_t + 2, atom_usb_open[1]]);
+}
+
+// Test piece: a stretch of back wall with floor and the Atom mount
+module atom_fit() {
+    len = 60;
+    h = atom_ped_h + atom[2] + 6;
+    difference() {
+        union() {
+            translate([-len / 2, -atom[1] - 12, 0]) cube([len, atom[1] + 12 + wall, floor_t]);
+            translate([-len / 2, 0, 0]) cube([len, wall, floor_t + h]);
+        }
+        translate([0, 0, floor_t]) atom_usb_cut(wall);
+        translate([len / 2 - 4, wall - 0.6, floor_t + h - 8]) rotate([90, 0, 180])
+            linear_extrude(1) text("USB", size = 5, font = "Liberation Sans:style=Bold");
+    }
+    translate([0, 0, floor_t - e]) atom_back_mount();
 }
 
 // ---------- lean: pads and struts
@@ -479,4 +534,5 @@ else if (part == "plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) plate
 else if (part == "cone") translate([0, 0, 12]) rotate([180, 0, 0]) cone();
 else if (part == "inlay") prem_inlay();
 else if (part == "lens") prem_lens();
+else if (part == "atom_fit") atom_fit();
 else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
