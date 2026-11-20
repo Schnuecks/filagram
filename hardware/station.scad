@@ -151,9 +151,14 @@ module hub_mount() {
     translate([hub_pos[0], hub_pos[1], floor_t - e]) pocket_walls(hub[0], hub[1], 4, fit);
 }
 
+// Open clip for a Grove cable: two posts with lips at the top. The cable is pressed in from
+// above and snaps past the lips; no plug has to pass anything.
+grove_cable_d = 4.2;
 module cable_guide() {
-    for (x = [-4, 4]) translate([x, 0, 0]) cylinder(d = 3, h = 6, $fn = 24);
-    translate([-5.5, -1.5, 6]) cube([11, 3, 1.2]);
+    g = grove_cable_d / 2;
+    h = 4 + grove_cable_d;
+    for (m = [0, 1]) mirror([m, 0, 0]) translate([0, 1.5, 0]) rotate([90, 0, 0]) linear_extrude(3)
+        polygon([[g, 0], [g + 2, 0], [g + 2, h], [g + 0.2, h], [g - 0.8, h - 1], [g - 0.8, h - 1.6], [g, h - 2.4]]);
 }
 
 module cable_guides() {
