@@ -152,16 +152,19 @@ module hub_mount() {
     translate([hub_pos[0], hub_pos[1], floor_t - e]) pocket_walls(hub[0], hub[1], 4, fit);
 }
 
-// Cable holder: two hooks 8 mm apart, one reaching over the cable from the left, one from the
-// right. The cable goes in at a slant and is pulled straight; then a hook always lies over it.
-// The undersides of the hooks slope at 45 degrees, so they print without support.
-grove_cable_d = 4.2;
+// Cable holder for the flat four-wire Grove cable: two hooks 8 mm apart, one reaching over
+// the cable from the left, one from the right. The cable goes in at a slant and is pulled
+// straight; then a hook always lies over it. The undersides of the hooks rise at 45 degrees,
+// so they print without support.
+grove_cable = [6.0, 1.6];       // flat Grove cable: width, thickness
 module cable_guide() {
-    r = grove_cable_d / 2;
-    h = grove_cable_d + 4.4;
-    for (side = [[-1, -4], [1, 4]]) mirror([side[0] > 0 ? 1 : 0, 0, 0]) translate([0, side[1] * (side[0] > 0 ? 1 : 1) + 1.5, 0])
+    hw = grove_cable[0] / 2 + 0.2;          // half the lane
+    tip = 0.8;                              // hooks reach this far past the middle
+    low = grove_cable[1] + 0.4;             // underside of a hook at its post
+    top = low + hw + tip + 1.2;             // 45 degrees up to the tip, then 1.2 mm of hook
+    for (side = [[0, -4], [1, 4]]) mirror([side[0], 0, 0]) translate([0, side[1] + 1.5, 0])
         rotate([90, 0, 0]) linear_extrude(3)
-            polygon([[-r - 2, 0], [-r, 0], [-r, h - 1.2 - (r + 0.5)], [0.5, h - 1.2], [0.5, h], [-r - 2, h]]);
+            polygon([[-hw - 2, 0], [-hw, 0], [-hw, low], [tip, low + hw + tip], [tip, top], [-hw - 2, top]]);
 }
 
 module cable_guides() {
@@ -480,6 +483,6 @@ else if (part == "cone") translate([0, 0, 12]) rotate([180, 0, 0]) cone();
 else if (part == "inlay") prem_inlay();
 else if (part == "guide_demo") {
     color("gainsboro") { cable_guide(); translate([-15, -12, -1]) cube([30, 24, 1]); }
-    color("crimson") translate([0, 14, grove_cable_d / 2]) rotate([90, 0, 0]) cylinder(d = grove_cable_d - 0.2, h = 28, $fn = 32);
+    color("crimson") translate([-grove_cable[0] / 2, -14, 0]) cube([grove_cable[0], 28, grove_cable[1]]);
 }
 else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
