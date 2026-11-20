@@ -257,7 +257,7 @@ module solid_base() {
         // Passage from the pod into the base for the USB-C and Grove plugs
         translate([-atom[0] / 2 - fit, base_d / 2 - 2 * wall - 6, floor_t]) cube([atom[0] + 2 * fit, 20, atom[2] + 3]);
         // USB cable exit in the round wall
-        rotate([0, 0, -usb_exit_angle]) translate([-4.5, base_d / 2 - wall - 1, floor_t]) cube([9, wall + 2, 7]);
+        rotate([0, 0, -usb_exit_angle]) usb_notch(base_d / 2);
         feet_recesses(base_d / 2 - 14);
     }
     inside();
@@ -314,8 +314,8 @@ module prem_base() {
             cylinder(d = prem_top_d + 2, h = 1.2, $fn = 180);
             translate([0, 0, -e]) cylinder(d = prem_bottom_d + (prem_top_d - prem_bottom_d) * (rim_h - 7) / rim_h - 1.6, h = 2, $fn = 180);
         }
-        // USB-C cable exit at the back, recessed
-        translate([-5, 60, floor_t]) cube([10, 30, 7]);
+        // USB-C cable exit at the back
+        usb_notch(prem_bottom_d / 2);
         feet_recesses(prem_bottom_d / 2 - 12);
     }
     inside();
@@ -378,6 +378,16 @@ module plate_cuts(t = plate_t) {
 
 module plate_pegs() {
     for (p = peg_pos_load) translate([p[0], unit_y0 + p[1], load_top + e]) mirror([0, 0, 1]) peg();
+}
+
+// Cable exit open to the bottom: the cable is pressed in from below and held, no plug has to
+// pass. A channel through the floor leads it down to the table.
+usb_cable_d = 4.0;
+module usb_notch(r) {
+    w = usb_cable_d + 0.5;
+    translate([-w / 2, r - wall - 22, -e]) cube([w, 40, usb_cable_d + 2]);
+    // Funnel inside, so the cable finds the channel
+    translate([0, r - wall - 22, -e]) cylinder(d = w + 4, h = floor_t + 2 * e, $fn = 32);
 }
 
 module feet_recesses(r) {
