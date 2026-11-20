@@ -10,6 +10,8 @@ up to date. Hardware: ESP32-S3, PN5180 (NFC-V) and a load cell with an NAU7802.
   the meta, main and aux sections, UUID derivation and the remaining weight. Field and enum tables
   are generated from the spec YAML at build time.
 - `crates/nau7802` – `no_std` driver for the load cell ADC.
+- `crates/st25r3916` – `no_std` driver for the ST25R3916 NFC reader (M5Stack Unit NFC) over
+  I2C: ISO 15693 inventory, system information and reading the tag memory.
 - `firmware` – firmware for the ESP32-S3, not part of the Cargo workspace because it needs the
   Xtensa toolchain. CI builds it and uploads a flash image as an artifact.
 - `spec/openprinttag` – data files and test vectors from the

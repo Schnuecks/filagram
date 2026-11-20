@@ -196,6 +196,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "st25r3916"
+version = "0.1.0"
+dependencies = [
+ "embedded-hal",
+]
+
+[[package]]
 name = "syn"
 version = "3.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

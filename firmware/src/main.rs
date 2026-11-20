@@ -6,6 +6,10 @@
 //! scale and the Unit NFC (U216) share the bus; the scan at start names both and reads the
 //! identity of the NFC chip.
 //!
+//! NFC: after each weight line the reader looks for an ISO 15693 tag. A new tag is printed
+//! once with its UID, its system information and its memory as hex; taking it away is
+//! reported too.
+//!
 //! Zero: with the spool plate on and no spool, press the button on top of the Atom. The
 //! zero is stored in flash and used after every start, so a spool may lie on the scale
 //! while it powers up. The LED in the Atom flashes green when the zero is stored. Without
@@ -14,6 +18,8 @@
 
 #![no_std]
 #![no_main]
+
+use core::cell::RefCell;
 
 use esp_backtrace as _;
 use esp_bootloader_esp_idf::partitions::{
@@ -29,6 +35,7 @@ use esp_hal_smartled::{RmtSmartLeds, buffer_size, color_order};
 use esp_println::print;
 use m5scales::{ADDRESS, MiniScales};
 use smart_leds_trait::{RGB8, SmartLedsWrite};
+use st25r3916::{St25r3916, Uid};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -52,6 +59,8 @@ const STARTUP_MS: u32 = 500;
 /// Marks the settings record at the start of the nvs partition ("SPS1"). The firmware
 /// keeps its own record there; nothing else on the board uses that partition.
 const SETTINGS_MAGIC: u32 = 0x5350_5331;
+/// Largest tag memory read out; an ICODE SLIX2 holds 320 bytes.
+const TAG_MEMORY_MAX: usize = 1024;
 /// ST25R3916 in the M5Stack Unit NFC (U216); its I2C address is fixed.
 const NFC_ADDRESS: u8 = 0x50;
 /// Mode byte of a register read; the register address goes in the low six bits.
@@ -133,7 +142,22 @@ fn main() -> ! {
         i2c.with_sda(peripherals.GPIO2).with_scl(peripherals.GPIO1)
     };
 
-    let mut scale = MiniScales::new(i2c);
+    // Scale and NFC reader share the bus behind the hub
+    let bus = RefCell::new(i2c);
+    let mut scale = MiniScales::new(SharedI2c(&bus));
+    let mut nfc = St25r3916::new(SharedI2c(&bus), Delay::new());
+    let nfc_ready = match nfc.init_nfc_v() {
+        Ok(()) => {
+            line!("NFC: ISO 15693 reader ready, field on");
+            true
+        }
+        Err(e) => {
+            line!("NFC: start failed: {:?}; the scale runs without it", e);
+            false
+        }
+    };
+    let mut tag_uid: Option<Uid> = None;
+
     match scale.firmware_version() {
         Ok(v) => line!("scale unit found, firmware {}", v),
         Err(e) => line!("scale unit: version read failed: {:?}", e),
@@ -197,10 +221,89 @@ fn main() -> ! {
             zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
         }
         was_pressed = pressed;
+
+        if nfc_ready {
+            poll_tag(&mut nfc, &mut tag_uid);
+        }
     }
 }
 
-type Scale<'a> = MiniScales<I2c<'a, esp_hal::Blocking>>;
+type Scale<'b, 'd> = MiniScales<SharedI2c<'b, 'd>>;
+type Nfc<'b, 'd> = St25r3916<SharedI2c<'b, 'd>, Delay>;
+
+/// One I2C bus for several drivers; each transaction borrows it on its own.
+struct SharedI2c<'b, 'd>(&'b RefCell<I2c<'d, esp_hal::Blocking>>);
+
+impl embedded_hal::i2c::ErrorType for SharedI2c<'_, '_> {
+    type Error = esp_hal::i2c::master::Error;
+}
+
+impl embedded_hal::i2c::I2c for SharedI2c<'_, '_> {
+    fn transaction(
+        &mut self,
+        address: u8,
+        operations: &mut [embedded_hal::i2c::Operation<'_>],
+    ) -> Result<(), Self::Error> {
+        embedded_hal::i2c::I2c::transaction(&mut *self.0.borrow_mut(), address, operations)
+    }
+}
+
+/// Looks for a tag; a new one is read out once and printed, a removed one is reported.
+fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>) {
+    let uid = match nfc.inventory() {
+        Ok(uid) => uid,
+        Err(e) => {
+            line!("NFC: inventory failed: {:?}", e);
+            return;
+        }
+    };
+    if uid == *current {
+        return;
+    }
+    let Some(uid) = uid else {
+        line!("NFC: tag removed");
+        *current = None;
+        return;
+    };
+    print!("NFC: tag ");
+    print_hex(&uid);
+    line!("");
+    let info = match nfc.system_info(&uid) {
+        Ok(info) => info,
+        Err(e) => {
+            line!("NFC: system information failed: {:?}", e);
+            return;
+        }
+    };
+    line!(
+        "NFC: {} blocks of {} bytes, DSFID {:?}, AFI {:?}, IC reference {:?}",
+        info.blocks,
+        info.block_size,
+        info.dsfid,
+        info.afi,
+        info.ic_reference
+    );
+    let mut memory = [0u8; TAG_MEMORY_MAX];
+    match nfc.read_memory(&uid, &info, &mut memory) {
+        Ok(len) => {
+            line!("NFC: memory, {} bytes:", len);
+            for (i, row) in memory[..len].chunks(16).enumerate() {
+                print!("  {:03x}: ", i * 16);
+                print_hex(row);
+                line!("");
+            }
+            // Only a tag read in full counts as seen, so a failed read is tried again
+            *current = Some(uid);
+        }
+        Err(e) => line!("NFC: memory read failed: {:?}", e),
+    }
+}
+
+fn print_hex(bytes: &[u8]) {
+    for b in bytes {
+        print!("{:02x}", b);
+    }
+}
 
 /// Name of a device the station expects at this address, for the bus scan.
 fn device_name(addr: u8) -> &'static str {
@@ -229,7 +332,7 @@ fn report_nfc(i2c: &mut I2c<'_, esp_hal::Blocking>) {
 }
 
 /// The current raw value becomes zero.
-fn tare(scale: &mut Scale<'_>, delay: &Delay) -> i32 {
+fn tare(scale: &mut Scale<'_, '_>, delay: &Delay) -> i32 {
     loop {
         if let Some((raw, _)) = read_average(scale, delay, TARE_SAMPLES, || {}) {
             line!("zero set at raw={}", raw);
@@ -240,7 +343,7 @@ fn tare(scale: &mut Scale<'_>, delay: &Delay) -> i32 {
 
 /// Sets the zero and stores it in flash; the LED flashes green when it is stored, red when not.
 fn tare_and_store(
-    scale: &mut Scale<'_>,
+    scale: &mut Scale<'_, '_>,
     delay: &Delay,
     flash: &mut FlashStorage<'_>,
     led: &mut impl SmartLedsWrite<Color = RGB8>,
@@ -291,7 +394,12 @@ fn nvs_partition(flash: &mut FlashStorage<'_>) -> Option<partitions::PartitionEn
 
 /// Average raw value over `count` readings and the spread between lowest and highest.
 /// `on_sample` runs after each reading, to poll buttons in between.
-fn read_average(scale: &mut Scale<'_>, delay: &Delay, count: usize, mut on_sample: impl FnMut()) -> Option<(i32, i32)> {
+fn read_average(
+    scale: &mut Scale<'_, '_>,
+    delay: &Delay,
+    count: usize,
+    mut on_sample: impl FnMut(),
+) -> Option<(i32, i32)> {
     let mut sum = 0i64;
     let mut min = i32::MAX;
     let mut max = i32::MIN;

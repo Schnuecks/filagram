@@ -1320,6 +1320,7 @@ dependencies = [
 name = "spoolstation-firmware"
 version = "0.1.0"
 dependencies = [
+ "embedded-hal 1.0.0",
  "esp-backtrace",
  "esp-bootloader-esp-idf",
  "esp-hal",
@@ -1327,6 +1328,14 @@ dependencies = [
  "esp-println",
  "m5scales",
  "smart-leds-trait",
+ "st25r3916",
+]
+
+[[package]]
+name = "st25r3916"
+version = "0.1.0"
+dependencies = [
+ "embedded-hal 1.0.0",
 ]
 
 [[package]]

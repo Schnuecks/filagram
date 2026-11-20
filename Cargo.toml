@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/openprinttag", "crates/nau7802", "crates/m5scales"]
+members = ["crates/openprinttag", "crates/nau7802", "crates/m5scales", "crates/st25r3916"]
 exclude = ["firmware"]
 
 [workspace.package]
