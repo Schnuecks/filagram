@@ -1,0 +1,89 @@
+//! What the scale loop measures and the web server shows; shared between the two cores.
+
+use alloc::string::String;
+use core::cell::RefCell;
+
+use critical_section::Mutex;
+
+/// Weights in grams.
+#[derive(Clone, Default)]
+pub struct Status {
+    /// Weight on the scale, `None` until the first reading.
+    pub weight: Option<f32>,
+    /// Spread of the last reading, lowest to highest sample.
+    pub spread: f32,
+    pub nfc_ready: bool,
+    /// UID of the tag on the scale, `E0` first.
+    pub tag_uid: Option<[u8; 8]>,
+    /// Data of the spool on the scale, if its tag carries OpenPrintTag data.
+    pub spool: Option<Spool>,
+    /// Address the station got over DHCP.
+    pub ip: Option<[u8; 4]>,
+    /// Seconds since start.
+    pub uptime_s: u32,
+}
+
+/// What the station knows about the spool on the scale.
+#[derive(Clone, Default)]
+pub struct Spool {
+    pub brand: Option<String>,
+    pub material_name: Option<String>,
+    pub material_type: Option<String>,
+    /// `#rrggbb` or `#rrggbbaa`.
+    pub color: Option<String>,
+    /// Empty spool; the filament is what the scale shows beyond it.
+    pub container: Option<f32>,
+    /// Where the empty spool weight comes from.
+    pub container_source: ContainerSource,
+    /// Lowest and highest empty spool weight in the table for this brand and size.
+    pub container_range: Option<(f32, f32)>,
+    /// Filament on a full spool.
+    pub full: Option<f32>,
+    /// Filament left according to the tag (full weight minus consumed weight).
+    pub tag_remaining: Option<f32>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ContainerSource {
+    #[default]
+    Unknown,
+    /// `empty_container_weight` on the tag.
+    Tag,
+    /// Looked up in the empty spool table by brand and nominal weight.
+    Table,
+}
+
+impl ContainerSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ContainerSource::Unknown => "unknown",
+            ContainerSource::Tag => "tag",
+            ContainerSource::Table => "table",
+        }
+    }
+}
+
+impl Spool {
+    /// Filament on the scale for a gross weight, or `None` without an empty spool weight.
+    pub fn filament(&self, weight: f32) -> Option<f32> {
+        self.container.map(|c| weight - c)
+    }
+}
+
+pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
+    weight: None,
+    spread: 0.0,
+    nfc_ready: false,
+    tag_uid: None,
+    spool: None,
+    ip: None,
+    uptime_s: 0,
+}));
+
+pub fn update(f: impl FnOnce(&mut Status)) {
+    critical_section::with(|cs| f(&mut STATUS.borrow_ref_mut(cs)));
+}
+
+pub fn snapshot() -> Status {
+    critical_section::with(|cs| STATUS.borrow_ref(cs).clone())
+}

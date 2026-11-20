@@ -1,0 +1,276 @@
+//! Wi-Fi station and web server on the second core.
+//!
+//! The station joins the network named in `wifi.conf`, takes an address over DHCP and serves
+//! a live page on port 80: `/` is the page, `/api/status` the same data as JSON.
+
+use alloc::string::String;
+use core::fmt::Write as _;
+
+use embassy_executor::Spawner;
+use embassy_net::tcp::TcpSocket;
+use embassy_net::{Runner, Stack, StackResources};
+use embassy_time::{Duration, Timer};
+use embedded_io_async::Write as _;
+use esp_hal::peripherals::WIFI;
+use esp_println::print;
+use esp_radio::wifi::sta::StationConfig;
+use esp_radio::wifi::{AuthenticationMethodConfig, Config, ControllerConfig, Interface, WifiController};
+use static_cell::StaticCell;
+
+use crate::state::{self, Status};
+
+const HOSTNAME: &str = "spoolstation";
+const HTTP_PORT: u16 = 80;
+const RECONNECT_MS: u64 = 5000;
+/// Sockets listening at once; with a single one, a request arriving while it closes the last
+/// connection waits a full second for the client to retry.
+const HTTP_SOCKETS: usize = 3;
+
+macro_rules! line {
+    ($($arg:tt)*) => {{
+        print!($($arg)*);
+        print!("\r\n");
+    }};
+}
+
+/// Started on the second core's executor: joins the network and serves the page.
+#[embassy_executor::task]
+pub async fn start(spawner: Spawner, wifi: WIFI<'static>, ssid: &'static str, password: &'static str, seed: u64) {
+    run(spawner, wifi, ssid, password, seed).await;
+}
+
+async fn run(spawner: Spawner, wifi: WIFI<'static>, ssid: &'static str, password: &'static str, seed: u64) {
+    let station = Config::Station(
+        StationConfig::default().with_ssid(ssid.try_into().expect("SSID too long")).with_authentication(
+            AuthenticationMethodConfig::Wpa2Personal(password.try_into().expect("password too long")),
+        ),
+    );
+    let controller = match WifiController::new(wifi, ControllerConfig::default().with_initial_config(station)) {
+        Ok(c) => c,
+        Err(e) => {
+            line!("WIFI: start failed: {:?}", e);
+            return;
+        }
+    };
+
+    let mut dhcp = embassy_net::DhcpConfig::default();
+    dhcp.hostname = HOSTNAME.try_into().ok();
+    // DHCP and one socket per HTTP task
+    static RESOURCES: StaticCell<StackResources<{ HTTP_SOCKETS + 1 }>> = StaticCell::new();
+    let (stack, runner) = embassy_net::new(
+        Interface::station(),
+        embassy_net::Config::dhcpv4(dhcp),
+        RESOURCES.init(StackResources::new()),
+        seed,
+    );
+
+    spawner.spawn(connection(controller, ssid).unwrap());
+    spawner.spawn(net_task(runner).unwrap());
+    spawner.spawn(address_task(stack).unwrap());
+    for _ in 0..HTTP_SOCKETS {
+        spawner.spawn(http_task(stack).unwrap());
+    }
+}
+
+#[embassy_executor::task]
+async fn connection(mut controller: WifiController<'static>, ssid: &'static str) {
+    loop {
+        line!("WIFI: connecting to {:?}", ssid);
+        match controller.connect_async().await {
+            Ok(_) => {
+                line!("WIFI: connected");
+                let _ = controller.wait_for_disconnect_async().await;
+                line!("WIFI: disconnected");
+                state::update(|s| s.ip = None);
+            }
+            Err(e) => line!("WIFI: connect failed: {:?}", e),
+        }
+        Timer::after(Duration::from_millis(RECONNECT_MS)).await;
+    }
+}
+
+#[embassy_executor::task]
+async fn net_task(mut runner: Runner<'static, Interface>) {
+    runner.run().await
+}
+
+/// Reports each new address on the serial console and in the status.
+#[embassy_executor::task]
+async fn address_task(stack: Stack<'static>) {
+    loop {
+        stack.wait_config_up().await;
+        if let Some(config) = stack.config_v4() {
+            let ip = config.address.address().octets();
+            line!(
+                "WIFI: address {}.{}.{}.{}, page at http://{}.{}.{}.{}/",
+                ip[0],
+                ip[1],
+                ip[2],
+                ip[3],
+                ip[0],
+                ip[1],
+                ip[2],
+                ip[3]
+            );
+            state::update(|s| s.ip = Some(ip));
+        }
+        stack.wait_config_down().await;
+        state::update(|s| s.ip = None);
+    }
+}
+
+#[embassy_executor::task(pool_size = HTTP_SOCKETS)]
+async fn http_task(stack: Stack<'static>) {
+    let mut rx = [0u8; 1024];
+    let mut tx = [0u8; 2048];
+    loop {
+        let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
+        socket.set_timeout(Some(Duration::from_secs(5)));
+        if socket.accept(HTTP_PORT).await.is_err() {
+            continue;
+        }
+        let mut request = [0u8; 512];
+        let mut len = 0;
+        while len < request.len() {
+            match socket.read(&mut request[len..]).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => len += n,
+            }
+            if request[..len].windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let path = request_path(&request[..len]);
+        let (status, content_type, body) = match path {
+            Some("/") => ("200 OK", "text/html; charset=utf-8", Body::Static(PAGE)),
+            Some("/api/status") => ("200 OK", "application/json", Body::Owned(status_json(&state::snapshot()))),
+            Some(_) => ("404 Not Found", "text/plain", Body::Static("not found\n")),
+            None => ("400 Bad Request", "text/plain", Body::Static("bad request\n")),
+        };
+        let body = body.as_bytes();
+        let mut head = String::new();
+        let _ = write!(
+            head,
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+            status,
+            content_type,
+            body.len()
+        );
+        if socket.write_all(head.as_bytes()).await.is_ok() && socket.write_all(body).await.is_ok() {
+            let _ = socket.flush().await;
+        }
+        socket.close();
+        Timer::after(Duration::from_millis(20)).await;
+        socket.abort();
+    }
+}
+
+enum Body {
+    Static(&'static str),
+    Owned(String),
+}
+
+impl Body {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Body::Static(s) => s.as_bytes(),
+            Body::Owned(s) => s.as_bytes(),
+        }
+    }
+}
+
+/// Path of a GET request, without the query.
+fn request_path(request: &[u8]) -> Option<&str> {
+    let line = request.split(|&b| b == b'\r').next()?;
+    let line = core::str::from_utf8(line).ok()?;
+    let mut parts = line.split(' ');
+    if parts.next()? != "GET" {
+        return None;
+    }
+    let target = parts.next()?;
+    Some(target.split('?').next().unwrap_or(target))
+}
+
+fn status_json(s: &Status) -> String {
+    let mut j = String::new();
+    j.push('{');
+    let _ = write!(j, "\"uptime_s\":{},", s.uptime_s);
+    field_f32(&mut j, "weight_g", s.weight);
+    let _ = write!(j, ",\"spread_g\":{:.1}", s.spread);
+    let _ = write!(j, ",\"nfc_ready\":{}", s.nfc_ready);
+    j.push_str(",\"tag_uid\":");
+    match s.tag_uid {
+        Some(uid) => {
+            j.push('"');
+            for b in uid {
+                let _ = write!(j, "{:02x}", b);
+            }
+            j.push('"');
+        }
+        None => j.push_str("null"),
+    }
+    j.push_str(",\"spool\":");
+    match &s.spool {
+        Some(spool) => {
+            j.push('{');
+            field_str(&mut j, "brand", spool.brand.as_deref());
+            j.push(',');
+            field_str(&mut j, "material_name", spool.material_name.as_deref());
+            j.push(',');
+            field_str(&mut j, "material_type", spool.material_type.as_deref());
+            j.push(',');
+            field_str(&mut j, "color", spool.color.as_deref());
+            j.push(',');
+            field_f32(&mut j, "container_g", spool.container);
+            let _ = write!(j, ",\"container_source\":\"{}\",", spool.container_source.as_str());
+            match spool.container_range {
+                Some((low, high)) => {
+                    let _ = write!(j, "\"container_range_g\":[{:.0},{:.0}],", low, high);
+                }
+                None => j.push_str("\"container_range_g\":null,"),
+            }
+            field_f32(&mut j, "full_g", spool.full);
+            j.push(',');
+            field_f32(&mut j, "tag_remaining_g", spool.tag_remaining);
+            j.push(',');
+            field_f32(&mut j, "filament_g", s.weight.and_then(|w| spool.filament(w)));
+            j.push('}');
+        }
+        None => j.push_str("null"),
+    }
+    j.push('}');
+    j
+}
+
+fn field_f32(j: &mut String, name: &str, v: Option<f32>) {
+    match v {
+        Some(v) if v.is_finite() => {
+            let _ = write!(j, "\"{}\":{:.1}", name, v);
+        }
+        _ => {
+            let _ = write!(j, "\"{}\":null", name);
+        }
+    }
+}
+
+fn field_str(j: &mut String, name: &str, v: Option<&str>) {
+    let _ = write!(j, "\"{}\":", name);
+    let Some(v) = v else {
+        j.push_str("null");
+        return;
+    };
+    j.push('"');
+    for c in v.chars() {
+        match c {
+            '"' => j.push_str("\\\""),
+            '\\' => j.push_str("\\\\"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(j, "\\u{:04x}", c as u32);
+            }
+            c => j.push(c),
+        }
+    }
+    j.push('"');
+}
+
+const PAGE: &str = include_str!("page.html");

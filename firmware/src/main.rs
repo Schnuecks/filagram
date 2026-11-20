@@ -21,7 +21,13 @@
 
 extern crate alloc;
 
+mod empty_spools;
+mod net;
+mod state;
+
+use alloc::string::String;
 use core::cell::RefCell;
+use core::fmt::Write as _;
 
 use esp_backtrace as _;
 use esp_bootloader_esp_idf::partitions::{
@@ -31,14 +37,20 @@ use esp_hal::delay::Delay;
 use esp_hal::gpio::{Input, InputConfig, Pull};
 use esp_hal::i2c::master::{Config, I2c};
 use esp_hal::main;
+use esp_hal::ram;
 use esp_hal::rmt::Rmt;
+use esp_hal::rng::Rng;
+use esp_hal::system::Stack;
 use esp_hal::time::Rate;
+use esp_hal::timer::timg::TimerGroup;
 use esp_hal_smartled::{RmtSmartLeds, buffer_size, color_order};
 use esp_println::print;
 use m5scales::{ADDRESS, MiniScales};
 use openprinttag::{FieldValue, Tag};
 use smart_leds_trait::{RGB8, SmartLedsWrite};
 use st25r3916::{St25r3916, Uid};
+use state::{ContainerSource, Spool};
+use static_cell::{ConstStaticCell, StaticCell};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -63,6 +75,12 @@ const STARTUP_MS: u32 = 500;
 /// keeps its own record there; nothing else on the board uses that partition.
 const SETTINGS_MAGIC: u32 = 0x5350_5331;
 const HEAP_SIZE: usize = 48 * 1024;
+/// Wi-Fi buffers; RAM the bootloader used and hands back.
+const WIFI_HEAP_SIZE: usize = 64 * 1024;
+const NET_STACK_SIZE: usize = 16 * 1024;
+/// Wi-Fi credentials from `wifi.conf` at build time; without them the station stays offline.
+const WIFI_SSID: Option<&str> = option_env!("SPOOL_WIFI_SSID");
+const WIFI_PASSWORD: Option<&str> = option_env!("SPOOL_WIFI_PASSWORD");
 /// Below the empty spool by more than this, the scale and the tag do not fit together.
 const FILAMENT_TOLERANCE_G: f32 = 20.0;
 /// Largest tag memory read out; an ICODE SLIX2 holds 320 bytes.
@@ -94,6 +112,25 @@ fn main() -> ! {
     // The OpenPrintTag decoder keeps strings and field lists on the heap
     esp_alloc::heap_allocator!(size: HEAP_SIZE);
     let delay = Delay::new();
+
+    // Wi-Fi and the web server run on the second core; this core keeps the scale and the reader
+    if let (Some(ssid), Some(password)) = (WIFI_SSID, WIFI_PASSWORD) {
+        esp_alloc::heap_allocator!(#[ram(reclaimed)] size: WIFI_HEAP_SIZE);
+        let timg0 = TimerGroup::new(peripherals.TIMG0);
+        esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+        let rng = Rng::new();
+        let seed = (u64::from(rng.random()) << 32) | u64::from(rng.random());
+        let wifi = peripherals.WIFI;
+        static NET_STACK: ConstStaticCell<Stack<NET_STACK_SIZE>> = ConstStaticCell::new(Stack::new());
+        esp_rtos::start_second_core(peripherals.CPU_CTRL, peripherals.FROM_CPU_INTR1, NET_STACK.take(), move || {
+            static EXECUTOR: StaticCell<esp_rtos::embassy::Executor> = StaticCell::new();
+            EXECUTOR.init(esp_rtos::embassy::Executor::new()).run(move |spawner| {
+                spawner.spawn(net::start(spawner, wifi, ssid, password, seed).unwrap());
+            });
+        });
+    } else {
+        line!("WIFI: no wifi.conf at build time, the station stays offline");
+    }
     delay.delay_millis(STARTUP_MS);
 
     // Find the unit: idle levels first, then a bus scan with both pin orders
@@ -181,6 +218,7 @@ fn main() -> ! {
     if !nfc_ready {
         line!("NFC: the scale runs without the reader");
     }
+    state::update(|s| s.nfc_ready = nfc_ready);
     let mut tag_uid: Option<Uid> = None;
     let mut spool: Option<Spool> = None;
 
@@ -242,6 +280,12 @@ fn main() -> ! {
             // Again, now that the zero may have moved
             let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
             print!("{:.1} g  (raw={} spread={:.1} g)", grams, raw, spread_g);
+            let uptime_s = (esp_hal::time::Instant::now().duration_since_epoch().as_millis() / 1000) as u32;
+            state::update(|s| {
+                s.weight = Some(grams);
+                s.spread = spread_g;
+                s.uptime_s = uptime_s;
+            });
             if let Some(spool) = &spool {
                 print_filament(spool, grams);
             }
@@ -296,6 +340,10 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
         line!("NFC: tag removed");
         *current = None;
         *spool = None;
+        state::update(|s| {
+            s.tag_uid = None;
+            s.spool = None;
+        });
         return;
     };
     print!("NFC: tag ");
@@ -326,6 +374,11 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
                 line!("");
             }
             *spool = print_openprinttag(&memory[..len], &uid);
+            let shown = spool.clone();
+            state::update(|s| {
+                s.tag_uid = Some(uid);
+                s.spool = shown;
+            });
             // Only a tag read in full counts as seen, so a failed read is tried again
             *current = Some(uid);
         }
@@ -333,25 +386,13 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
     }
 }
 
-/// Decodes the memory as OpenPrintTag and prints its fields.
-/// What the scale needs from the tag of the spool on it, in grams.
-struct Spool {
-    /// Empty spool; the filament is what the scale shows beyond it.
-    container: Option<f32>,
-    /// Filament on a full spool.
-    full: Option<f32>,
-    /// Filament left according to the tag (full weight minus consumed weight).
-    tag_remaining: Option<f32>,
-}
-
 /// Filament on the scale: the weight less the empty spool, against the full and the tag's
 /// own remaining weight.
 fn print_filament(spool: &Spool, grams: f32) {
-    let Some(container) = spool.container else {
-        print!("  filament: empty spool weight not on the tag");
+    let (Some(container), Some(filament)) = (spool.container, spool.filament(grams)) else {
+        print!("  filament: empty spool weight unknown");
         return;
     };
-    let filament = grams - container;
     if filament < -FILAMENT_TOLERANCE_G {
         print!("  filament: scale shows less than the empty spool ({:.0} g)", container);
         return;
@@ -409,11 +450,66 @@ fn print_openprinttag(memory: &[u8], uid: &Uid) -> Option<Spool> {
         }
     }
     let weight = |name| tag.main.get(name).and_then(FieldValue::as_f64).map(|g| g as f32);
+    let text = |name| tag.main.get(name).and_then(FieldValue::as_str).map(String::from);
+    let mut container = weight("empty_container_weight");
+    let mut container_source = if container.is_some() { ContainerSource::Tag } else { ContainerSource::Unknown };
+    let mut container_range = None;
+    let brand = text("brand_name");
+    let material_type = match tag.main.get("material_type") {
+        Some(FieldValue::Enum(e)) => e.name.map(String::from),
+        _ => None,
+    };
+    if container.is_none() {
+        // The weight on the label picks the spool size; the actual weight differs by a few grams
+        let label = weight("nominal_netto_full_weight").or_else(|| weight("actual_netto_full_weight"));
+        if let (Some(b), Some(w)) = (brand.as_deref(), label) {
+            match lookup_empty_spool(b, material_type.as_deref(), w) {
+                Some((common, low, high)) => {
+                    line!("OPT: empty spool {} g from the table (SpoolmanDB, {} to {} g)", common, low, high);
+                    container = Some(f32::from(common));
+                    container_source = ContainerSource::Table;
+                    container_range = Some((f32::from(low), f32::from(high)));
+                }
+                None => line!("OPT: no empty spool weight on the tag or in the table for {} {:.0} g", b, w),
+            }
+        }
+    }
     Some(Spool {
-        container: weight("empty_container_weight"),
+        brand,
+        material_name: text("material_name"),
+        material_type,
+        color: match tag.main.get("primary_color") {
+            Some(FieldValue::ColorRgba(c)) => {
+                let mut s = String::from("#");
+                for b in c {
+                    let _ = write!(s, "{:02x}", b);
+                }
+                Some(s)
+            }
+            _ => None,
+        },
+        container,
+        container_source,
+        container_range,
         full: weight("actual_netto_full_weight").or_else(|| weight("nominal_netto_full_weight")),
         tag_remaining: tag.remaining_weight().map(|g| g as f32),
     })
+}
+
+/// Empty spool weight for a brand and filament weight from the SpoolmanDB table: most
+/// common, lowest and highest. Brand and material match the same material first.
+fn lookup_empty_spool(brand: &str, material: Option<&str>, filament_g: f32) -> Option<(u16, u16, u16)> {
+    let key = |s: &str| -> String { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    let brand = key(brand);
+    let material = material.map(key).unwrap_or_default();
+    let weight = (filament_g + 0.5) as u16;
+    let find = |m: &str| {
+        empty_spools::TABLE
+            .iter()
+            .find(|&&(b, mm, w, ..)| b == brand && mm == m && w == weight)
+            .map(|&(_, _, _, common, low, high)| (common, low, high))
+    };
+    (!material.is_empty()).then(|| find(&material)).flatten().or_else(|| find(""))
 }
 
 fn print_value(value: &FieldValue) {
