@@ -107,9 +107,16 @@ fn main() -> ! {
             let mut any = false;
             let mut nfc_seen = false;
             // A one-byte read only probes the address. A write would hand the ST25R3916 a mode
-            // byte, and most of those are commands.
+            // byte, and most of those are commands. The ST25R3916 itself gets a register read of
+            // its identity: after a warm start, with the field still on, it leaves a bare read
+            // unanswered.
             for addr in 0x08u8..0x78 {
-                if i2c.read(addr, &mut [0u8]).is_ok() {
+                let found = if addr == NFC_ADDRESS {
+                    i2c.write_read(addr, &[NFC_READ | NFC_REG_IC_IDENTITY], &mut [0u8]).is_ok()
+                } else {
+                    i2c.read(addr, &mut [0u8]).is_ok()
+                };
+                if found {
                     print!(" 0x{:02x}{}", addr, device_name(addr));
                     any = true;
                     if addr == ADDRESS {
