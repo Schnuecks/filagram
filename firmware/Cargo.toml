@@ -11,7 +11,15 @@ path = "src/main.rs"
 test = false
 bench = false
 
+# Writes an OpenPrintTag test image to a blank tag; flash it once, then the station again
+[[bin]]
+name = "write-tag"
+path = "src/bin/write_tag.rs"
+test = false
+bench = false
+
 [dependencies]
+esp-alloc = { version = "0.11", features = ["esp32s3"] }
 esp-backtrace = { version = "0.20", features = ["esp32s3", "panic-handler", "println"] }
 esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
 esp-hal = { version = "1.2", features = ["esp32s3", "unstable"] }
@@ -19,6 +27,7 @@ esp-hal-smartled = "0.18"
 embedded-hal = "1"
 esp-println = { version = "0.18", features = ["esp32s3", "auto"] }
 m5scales = { path = "../crates/m5scales" }
+openprinttag = { path = "../crates/openprinttag" }
 smart-leds-trait = "0.3"
 st25r3916 = { path = "../crates/st25r3916" }
 

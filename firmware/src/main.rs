@@ -19,6 +19,8 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 use core::cell::RefCell;
 
 use esp_backtrace as _;
@@ -34,6 +36,7 @@ use esp_hal::time::Rate;
 use esp_hal_smartled::{RmtSmartLeds, buffer_size, color_order};
 use esp_println::print;
 use m5scales::{ADDRESS, MiniScales};
+use openprinttag::{FieldValue, Tag};
 use smart_leds_trait::{RGB8, SmartLedsWrite};
 use st25r3916::{St25r3916, Uid};
 
@@ -59,6 +62,7 @@ const STARTUP_MS: u32 = 500;
 /// Marks the settings record at the start of the nvs partition ("SPS1"). The firmware
 /// keeps its own record there; nothing else on the board uses that partition.
 const SETTINGS_MAGIC: u32 = 0x5350_5331;
+const HEAP_SIZE: usize = 48 * 1024;
 /// Largest tag memory read out; an ICODE SLIX2 holds 320 bytes.
 const TAG_MEMORY_MAX: usize = 1024;
 /// ST25R3916 in the M5Stack Unit NFC (U216); its I2C address is fixed.
@@ -85,6 +89,8 @@ macro_rules! line {
 #[main]
 fn main() -> ! {
     let mut peripherals = esp_hal::init(esp_hal::Config::default());
+    // The OpenPrintTag decoder keeps strings and field lists on the heap
+    esp_alloc::heap_allocator!(size: HEAP_SIZE);
     let delay = Delay::new();
     delay.delay_millis(STARTUP_MS);
 
@@ -309,10 +315,86 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>) {
                 print_hex(row);
                 line!("");
             }
+            print_openprinttag(&memory[..len], &uid);
             // Only a tag read in full counts as seen, so a failed read is tried again
             *current = Some(uid);
         }
         Err(e) => line!("NFC: memory read failed: {:?}", e),
+    }
+}
+
+/// Decodes the memory as OpenPrintTag and prints its fields.
+fn print_openprinttag(memory: &[u8], uid: &Uid) {
+    let tag = match Tag::from_nfcv(memory) {
+        Ok(tag) => tag,
+        Err(e) => {
+            line!("OPT: no OpenPrintTag data: {}", e);
+            return;
+        }
+    };
+    if let Some(uri) = &tag.uri {
+        line!("OPT: uri {}", uri);
+    }
+    let sections = [("meta", Some(&tag.meta)), ("main", Some(&tag.main)), ("aux", tag.aux.as_ref())];
+    for (name, section) in sections {
+        let Some(section) = section else { continue };
+        if section.region.corrupt {
+            line!("OPT: [{}] corrupt", name);
+            continue;
+        }
+        for field in &section.fields {
+            print!("OPT: [{}] {}: ", name, field.def.name);
+            print_value(&field.value);
+            line!("{}{}", if field.def.unit.is_some() { " " } else { "" }, field.def.unit.unwrap_or(""));
+        }
+        for raw in &section.unknown {
+            print!("OPT: [{}] unknown ", name);
+            print_hex(&raw.key);
+            print!(": ");
+            print_hex(&raw.value);
+            line!("");
+        }
+    }
+    if let Some(remaining) = tag.remaining_weight() {
+        line!("OPT: remaining weight {:.0} g", remaining);
+    }
+    let uuids = tag.uuids(Some(uid));
+    for (name, uuid) in
+        [("brand", uuids.brand), ("material", uuids.material), ("package", uuids.package), ("instance", uuids.instance)]
+    {
+        if let Some(uuid) = uuid {
+            line!("OPT: {} uuid {}", name, uuid);
+        }
+    }
+}
+
+fn print_value(value: &FieldValue) {
+    let item = |e: &openprinttag::EnumValue| match e.name {
+        Some(n) => print!("{}", n),
+        None => print!("{}", e.key),
+    };
+    match value {
+        FieldValue::Bool(b) => print!("{}", b),
+        FieldValue::Int(n) | FieldValue::Timestamp(n) => print!("{}", n),
+        // Half floats on the tag: 1.24 is stored as 1.240234375
+        FieldValue::Number(f) => print!("{:.3}", f),
+        FieldValue::String(s) => print!("{:?}", s.as_str()),
+        FieldValue::Bytes(b) => print_hex(b),
+        FieldValue::Uuid(u) => print!("{}", u),
+        FieldValue::Enum(e) => item(e),
+        FieldValue::EnumArray(items) => {
+            for (i, e) in items.iter().enumerate() {
+                if i > 0 {
+                    print!(", ");
+                }
+                item(e);
+            }
+        }
+        FieldValue::ColorRgba(c) => {
+            print!("#");
+            print_hex(c);
+        }
+        FieldValue::ColorLab(lab) => print!("{:.3}, {:.3}, {:.3}", lab[0], lab[1], lab[2]),
     }
 }
 

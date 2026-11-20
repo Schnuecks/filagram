@@ -1,7 +1,7 @@
 //! Driver for the ST25R3916 NFC reader over I2C, as in the M5Stack Unit NFC (U216).
 //!
 //! Only what the spool station needs: reader mode for ISO 15693 (NFC-V) tags, inventory with
-//! one slot, system information and reading the tag memory. Register values and the start-up
+//! one slot, system information, reading the tag memory and writing single blocks. Register values and the start-up
 //! sequence follow M5Stack's M5Unit-NFC library (MIT), which takes them from ST's RFAL.
 //!
 //! The chip is polled; its IRQ line is not on the Grove cable.
@@ -93,14 +93,18 @@ const IRQ_NRE: u8 = 0x40;
 /// AM modulation depth set at start-up, as M5Stack's default (TX driver register, upper nibble).
 const AM_MODULATION_START: u8 = 13;
 
-/// Longest request: flags, command, UID, two parameter bytes.
-const MAX_REQUEST: usize = 2 + 8 + 2;
+/// Largest block ISO 15693 allows.
+pub const MAX_BLOCK_SIZE: usize = 32;
+/// Longest request: flags, command, UID, block number and one block of data.
+const MAX_REQUEST: usize = 2 + 8 + 1 + MAX_BLOCK_SIZE;
 /// Blocks per read multiple blocks; the answer must fit into the FIFO as half-bits.
 const MAX_BYTES_PER_READ: usize = 128;
 
 const TIMEOUT_TX_MS: u32 = 20;
 const TIMEOUT_SHORT_MS: u32 = 20;
 const TIMEOUT_READ_MS: u32 = 100;
+/// The tag answers a write once the EEPROM is programmed.
+const TIMEOUT_WRITE_MS: u32 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error<E> {
@@ -350,6 +354,21 @@ impl<I: I2c, D: DelayNs> St25r3916<I, D> {
         Ok(want)
     }
 
+    /// Writes one block. `data` must be exactly one block long.
+    pub fn write_block(&mut self, uid: &Uid, block: u8, data: &[u8]) -> Result<(), Error<I::Error>> {
+        if data.is_empty() || data.len() > MAX_BLOCK_SIZE {
+            return Err(Error::BufferTooSmall);
+        }
+        let mut params = [0u8; 1 + MAX_BLOCK_SIZE];
+        params[0] = block;
+        params[1..1 + data.len()].copy_from_slice(data);
+        let mut request = [0u8; MAX_REQUEST];
+        let len = addressed(&mut request, iso15693::CMD_WRITE_SINGLE_BLOCK, uid, &params[..1 + data.len()]);
+        let mut answer = [0u8; 8];
+        self.transceive(&request[..len], &mut answer, TIMEOUT_WRITE_MS)?;
+        Ok(())
+    }
+
     /// Reads the whole memory the system information names into `out`; returns its size.
     /// Falls back to single blocks when a tag turns down reading several at once.
     pub fn read_memory(&mut self, uid: &Uid, info: &SystemInfo, out: &mut [u8]) -> Result<usize, Error<I::Error>> {
@@ -488,6 +507,7 @@ impl<I: I2c, D: DelayNs> St25r3916<I, D> {
 
 /// Builds an addressed request: flags, command, UID least significant byte first, parameters.
 fn addressed(out: &mut [u8; MAX_REQUEST], cmd: u8, uid: &Uid, params: &[u8]) -> usize {
+    debug_assert!(params.len() <= MAX_REQUEST - 10);
     out[0] = iso15693::FLAG_HIGH_RATE | iso15693::FLAG_ADDRESS;
     out[1] = cmd;
     for (o, b) in out[2..10].iter_mut().zip(uid.iter().rev()) {

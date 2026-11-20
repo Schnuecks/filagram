@@ -16,6 +16,7 @@ pub const FLAG_ONE_SLOT: u8 = 0x20;
 
 pub const CMD_INVENTORY: u8 = 0x01;
 pub const CMD_READ_SINGLE_BLOCK: u8 = 0x20;
+pub const CMD_WRITE_SINGLE_BLOCK: u8 = 0x21;
 pub const CMD_READ_MULTIPLE_BLOCKS: u8 = 0x23;
 pub const CMD_GET_SYSTEM_INFO: u8 = 0x2b;
 
