@@ -68,6 +68,11 @@ const NFC_READ: u8 = 0x40;
 const NFC_REG_IC_IDENTITY: u8 = 0x3f;
 /// IC type in bits 7..3 of the identity register.
 const NFC_IC_TYPE: u8 = 0b00101;
+/// The reader may leave requests unanswered for a while after the Atom restarts.
+const NFC_PROBE_TRIES: u32 = 10;
+const NFC_PROBE_RETRY_MS: u32 = 20;
+const NFC_INIT_TRIES: u32 = 5;
+const NFC_INIT_RETRY_MS: u32 = 200;
 
 /// `println!` with a carriage return, so serial consoles start each line at the left.
 macro_rules! line {
@@ -105,14 +110,15 @@ fn main() -> ! {
             };
             print!("scan SDA={} SCL={}:", if swap { 1 } else { 2 }, if swap { 2 } else { 1 });
             let mut any = false;
-            let mut nfc_seen = false;
+            let mut nfc_identity = None;
             // A one-byte read only probes the address. A write would hand the ST25R3916 a mode
-            // byte, and most of those are commands. The ST25R3916 itself gets a register read of
-            // its identity: after a warm start, with the field still on, it leaves a bare read
-            // unanswered.
+            // byte, and most of those are commands. The ST25R3916 itself gets reads of its
+            // identity register, a few times: after the Atom restarts, the reader keeps its
+            // power and leaves some requests unanswered for a while.
             for addr in 0x08u8..0x78 {
                 let found = if addr == NFC_ADDRESS {
-                    i2c.write_read(addr, &[NFC_READ | NFC_REG_IC_IDENTITY], &mut [0u8]).is_ok()
+                    nfc_identity = read_nfc_identity(&mut i2c, &delay);
+                    nfc_identity.is_some()
                 } else {
                     i2c.read(addr, &mut [0u8]).is_ok()
                 };
@@ -122,14 +128,11 @@ fn main() -> ! {
                     if addr == ADDRESS {
                         found_unit = Some(swap);
                     }
-                    if addr == NFC_ADDRESS {
-                        nfc_seen = true;
-                    }
                 }
             }
             line!("{}", if any { "" } else { " nothing" });
-            if nfc_seen {
-                report_nfc(&mut i2c);
+            if let Some(id) = nfc_identity {
+                report_nfc(id);
             } else if any {
                 line!("NFC: nothing at 0x{:02x}; check the Grove cable from the hub to the Unit NFC", NFC_ADDRESS);
             }
@@ -153,16 +156,23 @@ fn main() -> ! {
     let bus = RefCell::new(i2c);
     let mut scale = MiniScales::new(SharedI2c(&bus));
     let mut nfc = St25r3916::new(SharedI2c(&bus), Delay::new());
-    let nfc_ready = match nfc.init_nfc_v() {
-        Ok(()) => {
-            line!("NFC: ISO 15693 reader ready, field on");
-            true
+    // Right after the Atom restarts the reader leaves some requests unanswered; the start
+    // begins with a reset of the chip, so it can simply run again
+    let mut nfc_ready = false;
+    for attempt in 1..=NFC_INIT_TRIES {
+        match nfc.init_nfc_v() {
+            Ok(()) => {
+                line!("NFC: ISO 15693 reader ready, field on");
+                nfc_ready = true;
+                break;
+            }
+            Err(e) => line!("NFC: start failed (attempt {} of {}): {:?}", attempt, NFC_INIT_TRIES, e),
         }
-        Err(e) => {
-            line!("NFC: start failed: {:?}; the scale runs without it", e);
-            false
-        }
-    };
+        delay.delay_millis(NFC_INIT_RETRY_MS);
+    }
+    if !nfc_ready {
+        line!("NFC: the scale runs without the reader");
+    }
     let mut tag_uid: Option<Uid> = None;
 
     match scale.firmware_version() {
@@ -321,20 +331,26 @@ fn device_name(addr: u8) -> &'static str {
     }
 }
 
-/// Reads the IC identity register of the ST25R3916 and prints whether the chip answers as one.
-fn report_nfc(i2c: &mut I2c<'_, esp_hal::Blocking>) {
-    let mut id = [0u8];
-    match i2c.write_read(NFC_ADDRESS, &[NFC_READ | NFC_REG_IC_IDENTITY], &mut id) {
-        Ok(()) => {
-            let ic_type = id[0] >> 3;
-            let revision = id[0] & 0x07;
-            if ic_type == NFC_IC_TYPE {
-                line!("NFC: ST25R3916 found, revision {} (identity 0x{:02x})", revision, id[0]);
-            } else {
-                line!("NFC: answers at 0x{:02x} but identity 0x{:02x} is no ST25R3916", NFC_ADDRESS, id[0]);
-            }
+/// Reads the IC identity register of the ST25R3916, with retries.
+fn read_nfc_identity(i2c: &mut I2c<'_, esp_hal::Blocking>, delay: &Delay) -> Option<u8> {
+    for _ in 0..NFC_PROBE_TRIES {
+        let mut id = [0u8];
+        if i2c.write_read(NFC_ADDRESS, &[NFC_READ | NFC_REG_IC_IDENTITY], &mut id).is_ok() {
+            return Some(id[0]);
         }
-        Err(e) => line!("NFC: identity read failed: {:?}", e),
+        delay.delay_millis(NFC_PROBE_RETRY_MS);
+    }
+    None
+}
+
+/// Prints whether the identity names an ST25R3916.
+fn report_nfc(id: u8) {
+    let ic_type = id >> 3;
+    let revision = id & 0x07;
+    if ic_type == NFC_IC_TYPE {
+        line!("NFC: ST25R3916 found, revision {} (identity 0x{:02x})", revision, id);
+    } else {
+        line!("NFC: answers at 0x{:02x} but identity 0x{:02x} is no ST25R3916", NFC_ADDRESS, id);
     }
 }
 
