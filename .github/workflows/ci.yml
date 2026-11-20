@@ -91,10 +91,12 @@ jobs:
           export PATH="/home/esp/.cargo/bin:$PATH"
           . /home/esp/export-esp.sh
           cargo build --locked --release
-      # One file to flash at offset 0, including the bootloader and partition table
+      # One file to flash at offset 0, including the bootloader and partition table. The
+      # AtomS3 Lite carries an ESP32-S3FN8 with 8 MB of flash; the size goes into the
+      # bootloader header and sets the size of the app partition.
       - name: Create flash image
         run: |
-          /home/esp/.cargo/bin/espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 16mb \
+          /home/esp/.cargo/bin/espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 8mb \
             /cargo-target/xtensa-esp32s3-none-elf/release/spoolstation "$GITHUB_WORKSPACE/spoolstation-esp32s3.bin"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
