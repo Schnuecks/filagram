@@ -13,7 +13,8 @@
 // part = "plate"     spool plate, printed upside down
 // part = "cone"      centring cone for the spool hole
 // part = "inlay"     tag mark inlay (premium only), in a second colour
-// part = "guide_demo"  one cable holder with a cable in it, to show how it holds
+// part = "fit_base"  test piece: hub, Atom and NFC pockets and the USB opening, to print first
+// part = "fit_plate" test piece: middle of the plate with the boss over the load block
 // part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
 //
 // In all variants the plate rests only on the load block of the Mini Scales unit, its rim
@@ -152,30 +153,10 @@ module hub_mount() {
     translate([hub_pos[0], hub_pos[1], floor_t - e]) pocket_walls(hub[0], hub[1], 4, fit);
 }
 
-// Cable holder for the flat four-wire Grove cable: two hooks 8 mm apart, one reaching over
-// the cable from the left, one from the right. The cable goes in at a slant and is pulled
-// straight; then a hook always lies over it. The undersides of the hooks rise at 45 degrees,
-// so they print without support.
-grove_cable = [6.0, 1.6];       // flat Grove cable: width, thickness
-module cable_guide() {
-    hw = grove_cable[0] / 2 + 0.2;          // half the lane
-    tip = 0.8;                              // hooks reach this far past the middle
-    low = grove_cable[1] + 0.4;             // underside of a hook at its post
-    top = low + hw + tip + 1.2;             // 45 degrees up to the tip, then 1.2 mm of hook
-    for (side = [[0, -4], [1, 4]]) mirror([side[0], 0, 0]) translate([0, side[1] + 1.5, 0])
-        rotate([90, 0, 0]) linear_extrude(3)
-            polygon([[-hw - 2, 0], [-hw, 0], [-hw, low], [tip, low + hw + tip], [tip, top], [-hw - 2, top]]);
-}
-
-module cable_guides() {
-    for (p = [[-30, 40], [-12, 44], [12, 48], [28, 40]]) translate([p[0], p[1], floor_t - e]) cable_guide();
-}
-
 module inside() {
     scale_mount();
     nfc_pedestal(open = variant == "lean");
     hub_mount();
-    if (variant != "lean") cable_guides();
 }
 
 // Cross-section of tunnel and wall opening: walls up to `side`, then a 45 degree roof
@@ -426,6 +407,39 @@ module cone() {
     translate([0, 0, -5]) cylinder(d = 8, h = 5 + e, $fn = 48);
 }
 
+// ---------- test pieces: print these first, they hold the critical fits of the full parts
+
+// Hub pocket, Atom holder, NFC frame and a stretch of wall with the USB opening, side by side
+module fit_base() {
+    t = 1.2;
+    translate([-18, -6, 0]) cube([146, 60, t]);
+    translate([0, 0, t - e]) pocket_walls(hub[0], hub[1], 4, fit);
+    translate([34, 0, t - e]) pocket_walls(atom[0], atom[1], atom_hold_h, fit);
+    translate([68, 0, t - e]) pocket_walls(nfc[0], nfc[1], 3, fit);
+    // Wall with the USB opening, as in the back of the premium base
+    translate([92, 20, 0]) difference() {
+        cube([34, wall, prem_usb_open[1] + 6]);
+        translate([17, wall + 1, t]) rotate([90, 0, 0]) linear_extrude(wall + 2) {
+            w = prem_usb_open[0];
+            h = prem_usb_open[1];
+            polygon([[-w / 2, 0], [w / 2, 0], [w / 2, h - 4], [w / 2 - 4, h], [-w / 2 + 4, h], [-w / 2, h - 4]]);
+        }
+    }
+}
+
+// Middle of the plate: disc with the boss and pegs that sit on the load block, cone socket
+module fit_plate() {
+    t = plate_t + (variant == "premium" ? 0.5 : 0);
+    difference() {
+        union() {
+            translate([0, 0, plate_z]) cylinder(d = 56, h = t);
+            plate_boss();
+        }
+        translate([0, 0, plate_z + t - 6]) cylinder(d = 8.4, h = 6 + e, $fn = 48);
+    }
+    plate_pegs();
+}
+
 // ---------- dispatch
 
 module base() {
@@ -481,8 +495,7 @@ else if (part == "plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) plate
 // Upside down: the flat top on the bed, the peg pointing up
 else if (part == "cone") translate([0, 0, 12]) rotate([180, 0, 0]) cone();
 else if (part == "inlay") prem_inlay();
-else if (part == "guide_demo") {
-    color("gainsboro") { cable_guide(); translate([-15, -12, -1]) cube([30, 24, 1]); }
-    color("crimson") translate([-grove_cable[0] / 2, -14, 0]) cube([grove_cable[0], 28, grove_cable[1]]);
-}
+else if (part == "fit_base") fit_base();
+// Upside down like the plate
+else if (part == "fit_plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) fit_plate();
 else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
