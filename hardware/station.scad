@@ -297,11 +297,6 @@ module prem_base() {
             }
         }
         prem_usb_cut();
-        // Shadow line around the body
-        translate([0, 0, rim_h - 7]) difference() {
-            cylinder(d = prem_top_d + 2, h = 1.2, $fn = 180);
-            translate([0, 0, -e]) cylinder(d = prem_bottom_d + (prem_top_d - prem_bottom_d) * (rim_h - 7) / rim_h - 1.6, h = 2, $fn = 180);
-        }
         feet_recesses(prem_bottom_d / 2 - 12);
     }
     inside();
