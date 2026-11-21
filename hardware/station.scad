@@ -48,7 +48,7 @@ atom = [24, 24, 9.5];   // AtomS3 Lite; USB-C and below it Grove on one edge, bu
 // the back wall that any USB-C plug passes; lift the plate off to plug it in. Zeroing works
 // by pressing on the empty plate or from the web page (firmware), no button needed.
 prem_atom_c = [32, -38];        // centre of the Atom
-prem_usb_open = [18, 12];       // opening in the back wall: width, height
+prem_usb_open = [15, 10];       // opening in the back wall: width, height; USB-C overmolds up to 13 x 8
 atom_hold_h = 4;
 
 // ---------- common dimensions
