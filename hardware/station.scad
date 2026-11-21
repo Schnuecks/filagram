@@ -55,8 +55,9 @@ atom_hold_h = 4;
 base_d = 170;
 wall = 2.4;
 floor_t = 2.4;
-fit = 0.2;              // play per side around the M5Stack parts
-unit_fit = 0.0;         // the scale unit sat firm with none (fit tests)
+fit = 0.05;             // play per side around the M5Stack parts; 0.2 was loose (fit test 2)
+unit_fit = 0.0;         // the scale unit sat firm with none in the base (fit test 1)
+plate_fit = -0.1;       // plate skirt on the load block; 0.0 was loose (fit test 2)
 plate_t = 3;
 plate_gap = 1.0;        // overload travel between plate and the stops of the base
 nfc_gap = 1.5;          // between NFC reader and plate
@@ -347,7 +348,7 @@ module prem_inlay() {
 module plate_boss() {
     boss_w = unit_w + 2 * 2.4;
     translate([-boss_w / 2, unit_y0 - 2.4, load_top]) cube([boss_w, load_len + 2.4, plate_z - load_top + e]);
-    translate([0, unit_y0, load_top - 5]) pocket_walls(unit_w, load_len, 5 + e, unit_fit, 2.4);
+    translate([0, unit_y0, load_top - 5]) pocket_walls(unit_w, load_len, 5 + e, plate_fit, 2.4);
 }
 
 module plate_cuts(t = plate_t) {
