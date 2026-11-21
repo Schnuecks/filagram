@@ -14,7 +14,7 @@
 // part = "cone"      centring cone for the spool hole
 // part = "inlay"     tag mark inlay (premium only), in a second colour
 // part = "fit_base"  test piece: hub, Atom and NFC pockets and the USB opening, to print first
-// part = "fit_plate" test piece: middle of the plate with the boss over the load block
+// part = "fit_plate" test piece: plate skirt and pegs over the load block, cone socket
 // part = "fit"       both test pieces on one bed
 // part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
 //
@@ -439,17 +439,19 @@ module fit_scale() {
     }
 }
 
-// Middle of the plate: disc with the boss and pegs that sit on the load block, cone socket
+// Plate skirt and pegs that sit on the load block, and the socket for the cone, low
 module fit_plate() {
-    t = plate_t + (variant == "premium" ? 0.5 : 0);
-    difference() {
-        union() {
-            translate([0, 0, plate_z]) cylinder(d = 56, h = t);
-            plate_boss();
-        }
-        translate([0, 0, plate_z + t - 6]) cylinder(d = 8.4, h = 6 + e, $fn = 48);
+    t = 1.2;
+    translate([-unit_w / 2 - 4, -4, 0]) cube([unit_w + 8, load_len + 8, t]);
+    translate([0, 0, t - e]) {
+        pocket_walls(unit_w, load_len, 5, plate_fit, 2.4);
+        for (p = peg_pos_load) translate([p[0], p[1], 0]) peg();
     }
-    plate_pegs();
+    // Socket for the cone's pin
+    translate([unit_w / 2 + 14, load_len / 2, 0]) difference() {
+        cylinder(d = 14, h = 6, $fn = 48);
+        translate([0, 0, t]) cylinder(d = 8.4, h = 6, $fn = 48);
+    }
 }
 
 // ---------- dispatch
@@ -510,9 +512,9 @@ else if (part == "inlay") prem_inlay();
 else if (part == "fit_base") fit_base();
 else if (part == "fit") {
     fit_base();
-    translate([55, 90, plate_top]) rotate([180, 0, 0]) fit_plate();
+    translate([40, 68, 0]) fit_plate();
     translate([105, 68, 0]) fit_scale();
 }
 // Upside down like the plate
-else if (part == "fit_plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) fit_plate();
+else if (part == "fit_plate") fit_plate();
 else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
