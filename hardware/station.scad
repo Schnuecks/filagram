@@ -14,7 +14,7 @@
 // part = "cone"      centring cone for the spool hole
 // part = "inlay"     tag mark inlay (premium only), in a second colour
 // part = "fit_base"  test piece: hub, Atom and NFC pockets and the USB opening, to print first
-// part = "fit_plate" test piece: plate skirt and pegs over the load block, cone socket and pin
+// part = "fit_plate" test piece: plate skirt and pegs over the load block
 // part = "fit"       both test pieces on one bed
 // part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
 //
@@ -59,6 +59,8 @@ floor_t = 2.4;
 fit = -0.05;            // play per side around the M5Stack parts; 0.2 was loose, -0.05 the compromise (fit test 3)
 unit_fit = 0.0;         // the scale unit sat firm with none in the base (fit test 1)
 plate_fit = -0.1;       // plate skirt on the load block; 0.0 was loose (fit test 2)
+cone_pin_d = 8;
+cone_fit = -0.05;       // cone pin in the plate, as for the M5Stack parts
 plate_t = 3;
 plate_gap = 1.0;        // overload travel between plate and the stops of the base
 nfc_gap = 1.5;          // between NFC reader and plate
@@ -362,7 +364,7 @@ module plate_cuts(t = plate_t) {
             translate([0, 0, -e]) cylinder(d = 20, h = 1.2);
         }
     // Socket for the centring cone
-    translate([0, 0, plate_z + t - 6]) cylinder(d = 8.4, h = 6 + e, $fn = 48);
+    translate([0, 0, plate_z + t - 6]) cylinder(d = cone_pin_d + 2 * cone_fit, h = 6 + e, $fn = 48);
 }
 
 module plate_pegs() {
@@ -406,7 +408,7 @@ module cone() {
         }
         if (variant == "lean") translate([0, 0, 1.6]) cylinder(d1 = 48, d2 = 38.6, h = 10.4 + e);
     }
-    translate([0, 0, -5]) cylinder(d = 8, h = 5 + e, $fn = 48);
+    translate([0, 0, -5]) cylinder(d = cone_pin_d, h = 5 + e, $fn = 48);
 }
 
 // ---------- test pieces: print these first, they hold the critical fits of the full parts
@@ -418,6 +420,12 @@ module fit_base() {
     translate([0, 0, t - e]) pocket_walls(hub[0], hub[1], 4, fit);
     translate([34, 0, t - e]) pocket_walls(atom[0], atom[1], atom_hold_h, fit);
     translate([68, 0, t - e]) pocket_walls(nfc[0], nfc[1], 3, fit);
+    // Socket for the cone's pin and the pin itself
+    translate([101, 6, 0]) difference() {
+        cylinder(d = 14, h = 6, $fn = 48);
+        translate([0, 0, t]) cylinder(d = cone_pin_d + 2 * cone_fit, h = 6, $fn = 48);
+    }
+    translate([119, 6, t - e]) cylinder(d = cone_pin_d, h = 5 + e, $fn = 48);
     // Wall with the USB opening, as in the back of the premium base
     translate([92, 20, 0]) difference() {
         cube([34, wall, prem_usb_open[1] + 6]);
@@ -439,23 +447,13 @@ module fit_scale() {
     }
 }
 
-// Plate skirt and pegs that sit on the load block, and the socket for the cone, low
+// Plate skirt and pegs that sit on the load block, low
 module fit_plate() {
     t = 1.2;
     translate([-unit_w / 2 - 4, -4, 0]) cube([unit_w + 8, load_len + 8, t]);
     translate([0, 0, t - e]) {
         pocket_walls(unit_w, load_len, 5, plate_fit, 2.4);
         for (p = peg_pos_load) translate([p[0], p[1], 0]) peg();
-    }
-    // Socket for the cone's pin
-    translate([unit_w / 2 + 14, load_len / 2, 0]) difference() {
-        cylinder(d = 14, h = 6, $fn = 48);
-        translate([0, 0, t]) cylinder(d = 8.4, h = 6, $fn = 48);
-    }
-    // and the pin of the cone that goes into it
-    translate([unit_w / 2 + 14, load_len / 2 + 18, 0]) {
-        cylinder(d = 14, h = t, $fn = 48);
-        translate([0, 0, t - e]) cylinder(d = 8, h = 5 + e, $fn = 48);
     }
 }
 
