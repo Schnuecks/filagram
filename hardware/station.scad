@@ -14,7 +14,7 @@
 // part = "cone"      centring cone for the spool hole
 // part = "inlay"     tag mark inlay (premium only), in a second colour
 // part = "fit_base"  test piece: hub, Atom and NFC pockets and the USB opening, to print first
-// part = "fit_plate" test piece: plate skirt and pegs over the load block, cone socket
+// part = "fit_plate" test piece: plate skirt and pegs over the load block, cone socket and pin
 // part = "fit"       both test pieces on one bed
 // part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
 //
@@ -451,6 +451,11 @@ module fit_plate() {
     translate([unit_w / 2 + 14, load_len / 2, 0]) difference() {
         cylinder(d = 14, h = 6, $fn = 48);
         translate([0, 0, t]) cylinder(d = 8.4, h = 6, $fn = 48);
+    }
+    // and the pin of the cone that goes into it
+    translate([unit_w / 2 + 14, load_len / 2 + 18, 0]) {
+        cylinder(d = 14, h = t, $fn = 48);
+        translate([0, 0, t - e]) cylinder(d = 8, h = 5 + e, $fn = 48);
     }
 }
 
