@@ -420,12 +420,16 @@ module fit_base() {
     translate([0, 0, t - e]) pocket_walls(hub[0], hub[1], 4, fit);
     translate([34, 0, t - e]) pocket_walls(atom[0], atom[1], atom_hold_h, fit);
     translate([68, 0, t - e]) pocket_walls(nfc[0], nfc[1], 3, fit);
-    // Socket for the cone's pin and the pin itself
+    // Socket for the cone's pin
     translate([101, 6, 0]) difference() {
         cylinder(d = 14, h = 6, $fn = 48);
         translate([0, 0, t]) cylinder(d = cone_pin_d + 2 * cone_fit, h = 6, $fn = 48);
     }
-    translate([119, 6, t - e]) cylinder(d = cone_pin_d, h = 5 + e, $fn = 48);
+    // The pin stands apart from the plate, to be put into the socket
+    translate([101, -16, 0]) {
+        cylinder(d = 14, h = t, $fn = 48);
+        translate([0, 0, t - e]) cylinder(d = cone_pin_d, h = 5 + e, $fn = 48);
+    }
     // Wall with the USB opening, as in the back of the premium base
     translate([92, 20, 0]) difference() {
         cube([34, wall, prem_usb_open[1] + 6]);
