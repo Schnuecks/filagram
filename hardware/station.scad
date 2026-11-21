@@ -15,6 +15,7 @@
 // part = "inlay"     tag mark inlay (premium only), in a second colour
 // part = "fit_base"  test piece: hub, Atom and NFC pockets and the USB opening, to print first
 // part = "fit_plate" test piece: middle of the plate with the boss over the load block
+// part = "fit"       both test pieces on one bed
 // part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
 //
 // In all variants the plate rests only on the load block of the Mini Scales unit, its rim
@@ -497,6 +498,7 @@ else if (part == "plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) plate
 else if (part == "cone") translate([0, 0, 12]) rotate([180, 0, 0]) cone();
 else if (part == "inlay") prem_inlay();
 else if (part == "fit_base") fit_base();
+else if (part == "fit") { fit_base(); translate([55, 90, plate_top]) rotate([180, 0, 0]) fit_plate(); }
 // Upside down like the plate
 else if (part == "fit_plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) fit_plate();
 else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
