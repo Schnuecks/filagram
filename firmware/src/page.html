@@ -52,14 +52,22 @@ button:disabled { opacity: .5; cursor: default; }
 </main>
 <script>
 const $ = id => document.getElementById(id);
-const g = v => v == null ? "–" : Math.round(v).toString();
+const g = v => v == null ? "–" : (Math.round(v) || 0).toString();
+// Whole grams; the shown value changes only once the weight is more than 0.7 g away
+let shown = null;
+function steady(w) {
+  if (w == null) return shown = null;
+  if (shown == null || Math.abs(w - shown) > 0.7) shown = Math.round(w) || 0;
+  return shown;
+}
 function row(k, v) { return v == null || v === "" ? "" : "<tr><td>" + k + "</td><td>" + v + "</td></tr>"; }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
 async function tick() {
   try {
     const r = await fetch("/api/status", {cache: "no-store"});
     const s = await r.json();
-    $("weight").textContent = s.weight_g == null ? "–" : s.weight_g.toFixed(1);
+    const w = steady(s.weight_g);
+    $("weight").textContent = g(w);
     $("spread").textContent = s.weight_g == null ? "" : "Streuung " + s.spread_g.toFixed(1) + " g";
     const p = s.spool;
     let rows = row("Tag", s.tag_uid ? esc(s.tag_uid) : "kein Tag");
@@ -73,7 +81,7 @@ async function tick() {
             ? ", Spanne " + g(p.container_range_g[0]) + "–" + g(p.container_range_g[1]) + " g" : "") + ")")
         + row("Voll", p.full_g == null ? null : g(p.full_g) + " g")
         + row("Laut Tag übrig", p.tag_remaining_g == null ? null : g(p.tag_remaining_g) + " g");
-      const f = p.filament_g;
+      const f = w == null || p.container_g == null ? null : w - p.container_g;
       $("filament").textContent = f == null ? "–" : g(Math.max(0, f));
       const pct = f != null && p.full_g ? Math.max(0, Math.min(100, f / p.full_g * 100)) : 0;
       $("bar").style.width = pct + "%";
