@@ -429,6 +429,16 @@ module fit_base() {
     }
 }
 
+// Scale pocket with its pegs, as on the floor of the base
+module fit_scale() {
+    t = 1.2;
+    translate([-unit_w / 2 - 4, -4, 0]) cube([unit_w + 8, unit_len + 8, t]);
+    translate([0, 0, t - e]) {
+        pocket_walls(unit_w, unit_len, 4, unit_fit);
+        for (p = peg_pos_base) translate([p[0], p[1], 0]) peg();
+    }
+}
+
 // Middle of the plate: disc with the boss and pegs that sit on the load block, cone socket
 module fit_plate() {
     t = plate_t + (variant == "premium" ? 0.5 : 0);
@@ -498,7 +508,11 @@ else if (part == "plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) plate
 else if (part == "cone") translate([0, 0, 12]) rotate([180, 0, 0]) cone();
 else if (part == "inlay") prem_inlay();
 else if (part == "fit_base") fit_base();
-else if (part == "fit") { fit_base(); translate([55, 90, plate_top]) rotate([180, 0, 0]) fit_plate(); }
+else if (part == "fit") {
+    fit_base();
+    translate([55, 90, plate_top]) rotate([180, 0, 0]) fit_plate();
+    translate([105, 68, 0]) fit_scale();
+}
 // Upside down like the plate
 else if (part == "fit_plate") translate([0, 0, plate_top]) rotate([180, 0, 0]) fit_plate();
 else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
