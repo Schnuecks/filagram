@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spoolstation</title>
+<style>
+:root { --bg: #f6f6f4; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e3de; --accent: #2f6f4f; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161615; --card: #20201e; --text: #ececea; --muted: #9a9a94; --line: #34342f; --accent: #6fbf94; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+main { max-width: 520px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 18px; font-weight: 600; margin: 4px 0 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+.big { font-size: 44px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.unit { font-size: 20px; color: var(--muted); margin-left: 4px; }
+.label { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+table { width: 100%; border-collapse: collapse; }
+td { padding: 4px 0; vertical-align: top; }
+td:first-child { color: var(--muted); width: 45%; }
+.bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+.bar > div { height: 100%; background: var(--accent); width: 0; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); vertical-align: -1px; margin-right: 6px; }
+.foot { color: var(--muted); font-size: 13px; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
+button { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+<main>
+<h1>Spoolstation</h1>
+<div class="card">
+  <div class="label">Waage</div>
+  <div><span class="big" id="weight">–</span><span class="unit">g</span></div>
+  <div class="row"><div class="foot" id="spread"></div><button id="tare">Nullpunkt setzen</button></div>
+  <div class="foot" id="tarenote"></div>
+</div>
+<div class="card" id="spoolcard">
+  <div class="label">Filament</div>
+  <div><span class="big" id="filament">–</span><span class="unit">g</span></div>
+  <div class="bar"><div id="bar"></div></div>
+  <div class="foot" id="filamentnote">Keine Spule mit Tag erkannt.</div>
+</div>
+<div class="card">
+  <div class="label">Spule</div>
+  <table id="spool"><tr><td>Tag</td><td>–</td></tr></table>
+</div>
+<div class="foot" id="foot">Verbindung wird aufgebaut …</div>
+</main>
+<script type="module">import init from "./app.js"; init();</script>
+</body>
+</html>

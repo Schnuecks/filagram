@@ -1,0 +1,272 @@
+//! Live page of the station: polls `/api/status` once a second and shows weight, spool and
+//! filament; "Nullpunkt setzen" posts to `/api/tare`.
+//!
+//! The markup and styles are in `index.html`; `cargo xtask web` builds this crate for
+//! WebAssembly and puts it next to the page in `firmware/web/`.
+
+use std::cell::Cell;
+use std::fmt::Write as _;
+
+use js_sys::{Promise, Reflect};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{HtmlButtonElement, HtmlElement, RequestCache, RequestInit, Response};
+
+const POLL_MS: i32 = 1000;
+/// The shown weight changes only once the reading is this far from it.
+const HYSTERESIS_G: f64 = 0.7;
+
+thread_local! {
+    /// Whole grams on display.
+    static SHOWN: Cell<Option<f64>> = const { Cell::new(None) };
+    /// Uptime when the zero was requested; a zero taken at or after it answers the request.
+    static TARE_FROM: Cell<Option<f64>> = const { Cell::new(None) };
+}
+
+#[wasm_bindgen(start)]
+pub fn start() {
+    let tare = Closure::<dyn FnMut()>::new(|| spawn_local(tare()));
+    button().set_onclick(Some(tare.as_ref().unchecked_ref()));
+    tare.forget();
+    spawn_local(async {
+        loop {
+            if tick().await.is_err() {
+                set_text("foot", "Keine Verbindung zur Station.");
+            }
+            sleep(POLL_MS).await;
+        }
+    });
+}
+
+async fn tick() -> Result<(), JsValue> {
+    let s = fetch_json("/api/status", "GET").await?;
+    let weight = num(&s, "weight_g");
+    let w = steady(weight);
+    set_text("weight", &grams(w));
+    set_text(
+        "spread",
+        &match (weight, num(&s, "spread_g")) {
+            (Some(_), Some(spread)) => format!("Streuung {spread:.1} g"),
+            _ => String::new(),
+        },
+    );
+
+    let tag = text(&s, "tag_uid");
+    let mut rows = row("Tag", Some(tag.as_deref().map(esc).unwrap_or_else(|| "kein Tag".into())));
+    let p = get(&s, "spool");
+    if p.is_object() {
+        let color = text(&p, "color")
+            .map(|c| format!(r#"<span class="swatch" style="background:{}"></span>{}"#, esc(prefix(&c, 7)), esc(&c)));
+        let source = match text(&p, "container_source").as_deref() {
+            Some("tag") => "vom Tag",
+            Some("table") => "aus Leerspulen-Tabelle",
+            _ => "unbekannt",
+        };
+        let container = num(&p, "container_g");
+        let range = get(&p, "container_range_g");
+        let spread = match (num(&range, "0"), num(&range, "1")) {
+            (Some(low), Some(high)) if low != high => format!(", Spanne {}–{} g", grams(Some(low)), grams(Some(high))),
+            _ => String::new(),
+        };
+        let full = num(&p, "full_g");
+        rows += &row("Hersteller", text(&p, "brand").map(|v| esc(&v)));
+        rows += &row("Material", text(&p, "material_name").map(|v| esc(&v)));
+        rows += &row("Typ", text(&p, "material_type").map(|v| esc(&v)));
+        rows += &row("Farbe", color);
+        rows += &row(
+            "Leerspule",
+            Some(match container {
+                Some(c) => format!("{} g ({source}{spread})", grams(Some(c))),
+                None => "unbekannt".into(),
+            }),
+        );
+        rows += &row("Voll", full.map(|v| format!("{} g", grams(Some(v)))));
+        rows += &row("Laut Tag übrig", num(&p, "tag_remaining_g").map(|v| format!("{} g", grams(Some(v)))));
+
+        let filament = w.zip(container).map(|(w, c)| w - c);
+        set_text("filament", &grams(filament.map(|f| f.max(0.0))));
+        let percent = match (filament, full) {
+            (Some(f), Some(full)) if full != 0.0 => (f / full * 100.0).clamp(0.0, 100.0),
+            _ => 0.0,
+        };
+        el("bar").style().set_property("width", &format!("{percent}%"))?;
+        set_text(
+            "filamentnote",
+            &match (filament, full) {
+                (None, _) => "Leerspulengewicht unbekannt.".into(),
+                (Some(f), _) if f < -20.0 => "Die Waage zeigt weniger als die leere Spule.".into(),
+                (Some(_), Some(full)) if full != 0.0 => {
+                    format!("{} % von {} g", grams(Some(percent)), grams(Some(full)))
+                }
+                _ => String::new(),
+            },
+        );
+    } else {
+        set_text("filament", "–");
+        el("bar").style().set_property("width", "0")?;
+        set_text(
+            "filamentnote",
+            if tag.is_some() { "Tag ohne OpenPrintTag-Daten." } else { "Keine Spule mit Tag erkannt." },
+        );
+    }
+    el("spool").set_inner_html(&rows);
+
+    let last = get(&s, "last_tare");
+    if let (Some(at), Some(from)) = (num(&last, "uptime_s"), TARE_FROM.get())
+        && at >= from
+    {
+        let stored = get(&last, "stored").as_bool() == Some(true);
+        set_text(
+            "tarenote",
+            if stored { "Nullpunkt gesetzt und gespeichert." } else { "Nullpunkt gesetzt, aber nicht gespeichert." },
+        );
+        button().set_disabled(false);
+        TARE_FROM.set(None);
+    }
+
+    let ready = get(&s, "nfc_ready").as_bool() == Some(true);
+    let minutes = (num(&s, "uptime_s").unwrap_or(0.0) / 60.0).floor();
+    set_text("foot", &format!("NFC {} · Laufzeit {minutes} min", if ready { "bereit" } else { "nicht verfügbar" }));
+    Ok(())
+}
+
+async fn tare() {
+    let window = web_sys::window().unwrap();
+    if !window.confirm_with_message("Teller leer? Das aktuelle Gewicht wird zum Nullpunkt.").unwrap_or(false) {
+        return;
+    }
+    button().set_disabled(true);
+    set_text("tarenote", "Nullpunkt wird gesetzt …");
+    let request = async {
+        let s = fetch_json("/api/status", "GET").await?;
+        TARE_FROM.set(num(&s, "uptime_s"));
+        fetch_json("/api/tare", "POST").await
+    };
+    if request.await.is_err() {
+        set_text("tarenote", "Keine Verbindung zur Station.");
+        button().set_disabled(false);
+        TARE_FROM.set(None);
+    }
+}
+
+/// Whole grams; the value on display moves only once the reading leaves the hysteresis.
+fn steady(weight: Option<f64>) -> Option<f64> {
+    let shown = match (weight, SHOWN.get()) {
+        (None, _) => None,
+        (Some(w), Some(s)) if (w - s).abs() <= HYSTERESIS_G => Some(s),
+        (Some(w), _) => Some(round(w)),
+    };
+    SHOWN.set(shown);
+    shown
+}
+
+/// Half up, as on a scale; never -0.
+fn round(x: f64) -> f64 {
+    (x + 0.5).floor() + 0.0
+}
+
+fn grams(v: Option<f64>) -> String {
+    match v {
+        Some(v) => format!("{}", round(v)),
+        None => "–".into(),
+    }
+}
+
+fn row(name: &str, value: Option<String>) -> String {
+    match value {
+        Some(v) if !v.is_empty() => format!("<tr><td>{name}</td><td>{v}</td></tr>"),
+        _ => String::new(),
+    }
+}
+
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => {
+                let _ = out.write_char(c);
+            }
+        }
+    }
+    out
+}
+
+/// The first `n` characters.
+fn prefix(s: &str, n: usize) -> &str {
+    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
+}
+
+async fn fetch_json(url: &str, method: &str) -> Result<JsValue, JsValue> {
+    let init = RequestInit::new();
+    init.set_method(method);
+    init.set_cache(RequestCache::NoStore);
+    let response: Response =
+        JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init(url, &init)).await?.dyn_into()?;
+    if !response.ok() {
+        return Err(JsValue::from_str("HTTP error"));
+    }
+    JsFuture::from(response.json()?).await
+}
+
+async fn sleep(ms: i32) {
+    let promise = Promise::new(&mut |resolve, _| {
+        let _ = web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+    });
+    let _ = JsFuture::from(promise).await;
+}
+
+fn get(v: &JsValue, key: &str) -> JsValue {
+    if v.is_object() { Reflect::get(v, &JsValue::from_str(key)).unwrap_or(JsValue::NULL) } else { JsValue::NULL }
+}
+
+fn num(v: &JsValue, key: &str) -> Option<f64> {
+    get(v, key).as_f64()
+}
+
+fn text(v: &JsValue, key: &str) -> Option<String> {
+    get(v, key).as_string()
+}
+
+fn el(id: &str) -> HtmlElement {
+    web_sys::window().unwrap().document().unwrap().get_element_by_id(id).unwrap().unchecked_into()
+}
+
+fn button() -> HtmlButtonElement {
+    el("tare").unchecked_into()
+}
+
+fn set_text(id: &str, text: &str) {
+    el(id).set_text_content(Some(text));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounding() {
+        assert_eq!(grams(Some(-0.2)), "0");
+        assert_eq!(grams(Some(12.5)), "13");
+        assert_eq!(grams(Some(-12.6)), "-13");
+        assert_eq!(grams(None), "–");
+    }
+
+    #[test]
+    fn hysteresis() {
+        assert_eq!(steady(Some(12.4)), Some(12.0));
+        assert_eq!(steady(Some(12.6)), Some(12.0));
+        assert_eq!(steady(Some(12.8)), Some(13.0));
+        assert_eq!(steady(None), None);
+    }
+
+    #[test]
+    fn escapes() {
+        assert_eq!(esc(r#"<a href="x">&"#), "&lt;a href=&quot;x&quot;&gt;&amp;");
+        assert_eq!(prefix("#ff8800aa", 7), "#ff8800");
+        assert_eq!(prefix("#f", 7), "#f");
+    }
+}

@@ -55,11 +55,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustup component add rustfmt clippy
-      - run: rustup target add riscv32imac-unknown-none-elf
+      - run: rustup target add riscv32imac-unknown-none-elf wasm32-unknown-unknown
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --lib -p openprinttag -p m5scales -p st25r3916 --target riscv32imac-unknown-none-elf
+      # The web page as the browser gets it; the firmware serves the copy in firmware/web/
+      - run: cargo clippy --locked --release -p spoolstation-web --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo xtask web
       # This job runs as root; hand the workspace back for the next checkout as the runner user
       - if: always()
         run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"

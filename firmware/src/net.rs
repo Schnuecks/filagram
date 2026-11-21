@@ -1,8 +1,9 @@
 //! Wi-Fi station and web server on the second core.
 //!
 //! The station joins the network named in `wifi.conf`, takes an address over DHCP and serves
-//! a live page on port 80: `/` is the page, `/api/status` the same data as JSON, and a POST
-//! to `/api/tare` sets and stores the zero.
+//! a live page on port 80: `/` is the page with its WebAssembly (built from the `web` crate by
+//! `cargo xtask web`), `/api/status` the data as JSON, and a POST to `/api/tare` sets and
+//! stores the zero.
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -142,15 +143,17 @@ async fn http_task(stack: Stack<'static>) {
         }
         let (status, content_type, body) = match request_line(&request[..len]) {
             Some(("GET", "/")) => ("200 OK", "text/html; charset=utf-8", Body::Static(PAGE)),
+            Some(("GET", "/app.js")) => ("200 OK", "text/javascript; charset=utf-8", Body::Static(PAGE_JS)),
+            Some(("GET", "/app_bg.wasm")) => ("200 OK", "application/wasm", Body::Static(PAGE_WASM)),
             Some(("GET", "/api/status")) => {
                 ("200 OK", "application/json", Body::Owned(status_json(&state::snapshot())))
             }
             Some(("POST", "/api/tare")) => {
                 state::request_tare();
-                ("202 Accepted", "application/json", Body::Static("{\"ok\":true}"))
+                ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
             }
-            Some(_) => ("404 Not Found", "text/plain", Body::Static("not found\n")),
-            None => ("400 Bad Request", "text/plain", Body::Static("bad request\n")),
+            Some(_) => ("404 Not Found", "text/plain", Body::Static(b"not found\n")),
+            None => ("400 Bad Request", "text/plain", Body::Static(b"bad request\n")),
         };
         let body = body.as_bytes();
         let mut head = String::new();
@@ -171,14 +174,14 @@ async fn http_task(stack: Stack<'static>) {
 }
 
 enum Body {
-    Static(&'static str),
+    Static(&'static [u8]),
     Owned(String),
 }
 
 impl Body {
     fn as_bytes(&self) -> &[u8] {
         match self {
-            Body::Static(s) => s.as_bytes(),
+            Body::Static(s) => s,
             Body::Owned(s) => s.as_bytes(),
         }
     }
@@ -282,4 +285,6 @@ fn field_str(j: &mut String, name: &str, v: Option<&str>) {
     j.push('"');
 }
 
-const PAGE: &str = include_str!("page.html");
+const PAGE: &[u8] = include_bytes!("../web/index.html");
+const PAGE_JS: &[u8] = include_bytes!("../web/app.js");
+const PAGE_WASM: &[u8] = include_bytes!("../web/app_bg.wasm");

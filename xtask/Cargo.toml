@@ -1,0 +1,12 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+description = "Build helpers: the empty spool table and the web page of the firmware"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+ureq = "3"
+wasm-bindgen-cli-support = "=0.2.130"
