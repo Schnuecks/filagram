@@ -37,7 +37,7 @@ unit_air = 4;           // between base block and load block
 load_len = 32;          // load block, flush with the -Y end of the unit
 load_h = 6;
 peg_pos_base = [[-8, 4], [8, 4], [-8, 36], [8, 36]];  // in the base block, from its -Y end
-peg_pos_load = [for (x = [-8, 8]) for (y = [4, 12, 20, 28]) [x, y]];  // all holes of the outer rows of the load block, from its -Y end
+peg_pos_load = [for (x = [-8, 8]) for (y = [4, 28]) [x, y]];  // corner holes of the load block, from its -Y end; the middle rows hold screws
 nfc = [24, 48, 8];      // Unit NFC; Grove at the +Y end
 nfc_window = 16.8;      // antenna centre, from the -Y end
 hub = [24, 32, 8];      // Hub; input at the +Y end, three outputs on top
@@ -68,7 +68,6 @@ tag_r = 42;             // tag mark from the centre: spool hole radius 26 + 16 m
 tag_skin = 1.6;         // plate left under the tag mark
 peg_d = 4.8;
 peg_h = 2.5;
-plate_peg_h = 3.5;      // pegs of the plate in the load block: longer, the plate hangs on them
 foot_d = 10;
 
 load_bottom = floor_t + unit_block_h + unit_air;
@@ -364,7 +363,7 @@ module plate_cuts(t = plate_t) {
 }
 
 module plate_pegs() {
-    for (p = peg_pos_load) translate([p[0], unit_y0 + p[1], load_top + e]) mirror([0, 0, 1]) peg(h = plate_peg_h);
+    for (p = peg_pos_load) translate([p[0], unit_y0 + p[1], load_top + e]) mirror([0, 0, 1]) peg();
 }
 
 // Cable exit open to the bottom: the cable is pressed in from below, no plug has to pass. A
@@ -453,7 +452,7 @@ module fit_plate() {
     translate([-unit_w / 2 - 4, -4, 0]) cube([unit_w + 8, load_len + 8, t]);
     translate([0, 0, t - e]) {
         pocket_walls(unit_w, load_len, 5, plate_fit, 2.4);
-        for (p = peg_pos_load) translate([p[0], p[1], 0]) peg(h = plate_peg_h);
+        for (p = peg_pos_load) translate([p[0], p[1], 0]) peg();
     }
 }
 
