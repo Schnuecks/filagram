@@ -1,7 +1,8 @@
 //! Wi-Fi station and web server on the second core.
 //!
 //! The station joins the network named in `wifi.conf`, takes an address over DHCP and serves
-//! a live page on port 80: `/` is the page, `/api/status` the same data as JSON.
+//! a live page on port 80: `/` is the page, `/api/status` the same data as JSON, and a POST
+//! to `/api/tare` sets and stores the zero.
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -139,10 +140,15 @@ async fn http_task(stack: Stack<'static>) {
                 break;
             }
         }
-        let path = request_path(&request[..len]);
-        let (status, content_type, body) = match path {
-            Some("/") => ("200 OK", "text/html; charset=utf-8", Body::Static(PAGE)),
-            Some("/api/status") => ("200 OK", "application/json", Body::Owned(status_json(&state::snapshot()))),
+        let (status, content_type, body) = match request_line(&request[..len]) {
+            Some(("GET", "/")) => ("200 OK", "text/html; charset=utf-8", Body::Static(PAGE)),
+            Some(("GET", "/api/status")) => {
+                ("200 OK", "application/json", Body::Owned(status_json(&state::snapshot())))
+            }
+            Some(("POST", "/api/tare")) => {
+                state::request_tare();
+                ("202 Accepted", "application/json", Body::Static("{\"ok\":true}"))
+            }
             Some(_) => ("404 Not Found", "text/plain", Body::Static("not found\n")),
             None => ("400 Bad Request", "text/plain", Body::Static("bad request\n")),
         };
@@ -178,16 +184,14 @@ impl Body {
     }
 }
 
-/// Path of a GET request, without the query.
-fn request_path(request: &[u8]) -> Option<&str> {
+/// Method and path of a request, the path without the query.
+fn request_line(request: &[u8]) -> Option<(&str, &str)> {
     let line = request.split(|&b| b == b'\r').next()?;
     let line = core::str::from_utf8(line).ok()?;
     let mut parts = line.split(' ');
-    if parts.next()? != "GET" {
-        return None;
-    }
+    let method = parts.next()?;
     let target = parts.next()?;
-    Some(target.split('?').next().unwrap_or(target))
+    Some((method, target.split('?').next().unwrap_or(target)))
 }
 
 fn status_json(s: &Status) -> String {
@@ -197,6 +201,12 @@ fn status_json(s: &Status) -> String {
     field_f32(&mut j, "weight_g", s.weight);
     let _ = write!(j, ",\"spread_g\":{:.1}", s.spread);
     let _ = write!(j, ",\"nfc_ready\":{}", s.nfc_ready);
+    match s.last_tare {
+        Some((at, stored)) => {
+            let _ = write!(j, ",\"last_tare\":{{\"uptime_s\":{},\"stored\":{}}}", at, stored);
+        }
+        None => j.push_str(",\"last_tare\":null"),
+    }
     j.push_str(",\"tag_uid\":");
     match s.tag_uid {
         Some(uid) => {

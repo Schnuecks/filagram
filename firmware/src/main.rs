@@ -10,8 +10,8 @@
 //! once with its UID, its system information and its memory as hex; taking it away is
 //! reported too.
 //!
-//! Zero: with the spool plate on and no spool, press the button on top of the Atom. The
-//! zero is stored in flash and used after every start, so a spool may lie on the scale
+//! Zero: with the spool plate on and no spool, press "Nullpunkt setzen" on the web page;
+//! with the plate off, the button on top of the Atom does the same. The zero is stored in flash and used after every start, so a spool may lie on the scale
 //! while it powers up. The LED in the Atom flashes green when the zero is stored. Without
 //! a stored zero the weight at start becomes zero. The button on the unit sets and stores
 //! the zero too.
@@ -249,7 +249,8 @@ fn main() -> ! {
     .unwrap();
     let _ = led.write([RGB8::default()]);
 
-    let mut flash = FlashStorage::new(peripherals.FLASH);
+    // Core 1 runs the network; it is parked while the zero is written
+    let mut flash = FlashStorage::new(peripherals.FLASH).multicore_auto_park();
     let mut zero = match load_zero(&mut flash) {
         Some(zero) => {
             line!("zero loaded from flash: raw={}", zero);
@@ -267,6 +268,11 @@ fn main() -> ! {
         let reading = read_average(&mut scale, &delay, SAMPLES, || {
             atom_pressed |= button.is_low();
         });
+        if state::take_tare_request() {
+            line!("zero requested from the web page");
+            zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
+            continue;
+        }
         if atom_pressed {
             // Wait for release, so the hand is off the station while the zero is taken
             while button.is_low() {
@@ -602,7 +608,10 @@ fn tare_and_store(
     led: &mut impl SmartLedsWrite<Color = RGB8>,
 ) -> i32 {
     let zero = tare(scale, delay);
-    let color = if store_zero(flash, zero) {
+    let stored = store_zero(flash, zero);
+    let uptime_s = (esp_hal::time::Instant::now().duration_since_epoch().as_millis() / 1000) as u32;
+    state::update(|s| s.last_tare = Some((uptime_s, stored)));
+    let color = if stored {
         line!("zero stored in flash");
         RGB8::new(0, 40, 0)
     } else {

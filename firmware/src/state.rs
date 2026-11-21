@@ -2,6 +2,7 @@
 
 use alloc::string::String;
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use critical_section::Mutex;
 
@@ -21,6 +22,8 @@ pub struct Status {
     pub ip: Option<[u8; 4]>,
     /// Seconds since start.
     pub uptime_s: u32,
+    /// Last zero taken since start: uptime then, and whether it was stored in flash.
+    pub last_tare: Option<(u32, bool)>,
 }
 
 /// What the station knows about the spool on the scale.
@@ -78,7 +81,20 @@ pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
     spool: None,
     ip: None,
     uptime_s: 0,
+    last_tare: None,
 }));
+
+/// Set by the web page, taken by the scale loop.
+static TARE_REQUEST: AtomicBool = AtomicBool::new(false);
+
+pub fn request_tare() {
+    TARE_REQUEST.store(true, Ordering::Relaxed);
+}
+
+/// True once per request.
+pub fn take_tare_request() -> bool {
+    TARE_REQUEST.swap(false, Ordering::Relaxed)
+}
 
 pub fn update(f: impl FnOnce(&mut Status)) {
     critical_section::with(|cs| f(&mut STATUS.borrow_ref_mut(cs)));

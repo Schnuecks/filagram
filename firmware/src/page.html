@@ -24,6 +24,9 @@ td:first-child { color: var(--muted); width: 45%; }
 .bar > div { height: 100%; background: var(--accent); width: 0; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); vertical-align: -1px; margin-right: 6px; }
 .foot { color: var(--muted); font-size: 13px; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
+button { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
 </style>
 </head>
 <body>
@@ -32,7 +35,8 @@ td:first-child { color: var(--muted); width: 45%; }
 <div class="card">
   <div class="label">Waage</div>
   <div><span class="big" id="weight">–</span><span class="unit">g</span></div>
-  <div class="foot" id="spread"></div>
+  <div class="row"><div class="foot" id="spread"></div><button id="tare">Nullpunkt setzen</button></div>
+  <div class="foot" id="tarenote"></div>
 </div>
 <div class="card" id="spoolcard">
   <div class="label">Filament</div>
@@ -82,12 +86,33 @@ async function tick() {
       $("filamentnote").textContent = s.tag_uid ? "Tag ohne OpenPrintTag-Daten." : "Keine Spule mit Tag erkannt.";
     }
     $("spool").innerHTML = rows;
+    const t = s.last_tare;
+    if (t && tareFrom != null && t.uptime_s >= tareFrom) {
+      $("tarenote").textContent = t.stored ? "Nullpunkt gesetzt und gespeichert." : "Nullpunkt gesetzt, aber nicht gespeichert.";
+      $("tare").disabled = false;
+      tareFrom = null;
+    }
     $("foot").textContent = "NFC " + (s.nfc_ready ? "bereit" : "nicht verfügbar") + " · Laufzeit " + Math.floor(s.uptime_s / 60) + " min";
   } catch (e) {
     $("foot").textContent = "Keine Verbindung zur Station.";
   }
   setTimeout(tick, 1000);
 }
+let tareFrom = null;
+$("tare").onclick = async () => {
+  if (!confirm("Teller leer? Das aktuelle Gewicht wird zum Nullpunkt.")) return;
+  $("tare").disabled = true;
+  $("tarenote").textContent = "Nullpunkt wird gesetzt …";
+  try {
+    const s = await (await fetch("/api/status", {cache: "no-store"})).json();
+    tareFrom = s.uptime_s;
+    await fetch("/api/tare", {method: "POST"});
+  } catch (e) {
+    $("tarenote").textContent = "Keine Verbindung zur Station.";
+    $("tare").disabled = false;
+    tareFrom = null;
+  }
+};
 tick();
 </script>
 </body>
