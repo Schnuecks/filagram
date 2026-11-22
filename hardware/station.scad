@@ -426,13 +426,25 @@ module fit_base() {
         translate([0, 0, t - e]) cylinder(d = cone_pin_d, h = 5 + e, $fn = 48);
     }
     // Wall with the USB opening, as in the back of the premium base
-    translate([92, 20, 0]) difference() {
+    if (variant == "premium") translate([92, 20, 0]) difference() {
         cube([34, wall, prem_usb_open[1] + 6]);
         translate([17, wall + 1, t]) rotate([90, 0, 0]) linear_extrude(wall + 2) {
             w = prem_usb_open[0];
             h = prem_usb_open[1];
             polygon([[-w / 2, 0], [w / 2, 0], [w / 2, h - 4], [w / 2 - 4, h], [-w / 2 + 4, h], [-w / 2, h - 4]]);
         }
+    }
+}
+
+// Solid: a stretch of floor and wall with the cable exit, for the cable and the insert
+module fit_cable() {
+    l = 26;     // floor inside the wall, to the funnel and a bit beyond
+    difference() {
+        union() {
+            translate([-15, 0, 0]) cube([30, l, floor_t]);
+            translate([-15, l, 0]) cube([30, wall, usb_notch_h + 4]);
+        }
+        usb_notch(l + wall);
     }
 }
 
@@ -516,6 +528,10 @@ else if (part == "fit") {
     fit_base();
     translate([40, 68, 0]) fit_plate();
     translate([105, 68, 0]) fit_scale();
+    if (variant == "solid") {
+        translate([0, 68, 0]) fit_cable();
+        translate([-14, 112, 0]) rotate([90, 0, 0]) cable_insert();
+    }
 }
 // Upside down like the plate
 else if (part == "fit_plate") fit_plate();
