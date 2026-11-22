@@ -15,6 +15,10 @@
 //! It needs the empty spool and full weight, a steady reading and the tag still on the
 //! scale; only the changed blocks are written, then read back and compared.
 //!
+//! Spoolman: with `spoolman=` in `wifi.conf`, each tag laid on is reported to Spoolman, and
+//! the same write sends the gross weight to the spool the tag is linked to there (see
+//! `spoolman.rs`).
+//!
 //! Zero: with the spool plate on and no spool, press "Nullpunkt setzen" on the web page;
 //! with the plate off, the button on top of the Atom does the same. The zero is stored in flash and used after every start, so a spool may lie on the scale
 //! while it powers up. The LED in the Atom flashes green when the zero is stored. Without
@@ -28,6 +32,7 @@ extern crate alloc;
 
 mod empty_spools;
 mod net;
+mod spoolman;
 mod state;
 
 use alloc::string::String;
@@ -54,7 +59,7 @@ use m5scales::{ADDRESS, MiniScales};
 use openprinttag::{FieldValue, Tag};
 use smart_leds_trait::{RGB8, SmartLedsWrite};
 use st25r3916::{St25r3916, Uid};
-use state::{ContainerSource, Spool, WriteResult};
+use state::{ContainerSource, Lookup, MeasureRequest, ScanRequest, Spool, WriteResult};
 use static_cell::{ConstStaticCell, StaticCell};
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -232,7 +237,11 @@ fn main() -> ! {
     if !nfc_ready {
         line!("NFC: the scale runs without the reader");
     }
-    state::update(|s| s.nfc_ready = nfc_ready);
+    let spoolman = WIFI_SSID.is_some() && spoolman::address().is_some();
+    state::update(|s| {
+        s.nfc_ready = nfc_ready;
+        s.spoolman.configured = spoolman;
+    });
     let mut tag_uid: Option<Uid> = None;
     let mut spool: Option<Spool> = None;
 
@@ -298,9 +307,23 @@ fn main() -> ! {
             };
             line!("NFC: write weight: {}", result);
             let shown = spool.clone();
+            // Spoolman takes the gross weight and its own empty spool weight
+            let measure = match (spoolman, tag_uid, last_reading) {
+                (false, ..) => None,
+                (true, None, _) => Some("no_tag"),
+                (true, _, None) => Some("no_weight"),
+                (true, _, Some((_, spread))) if spread > WRITE_STEADY_G => Some("unsteady"),
+                (true, Some(uid), Some((gross, _))) => {
+                    state::request_measure(MeasureRequest { seq: write_seq, uid, gross });
+                    Some("pending")
+                }
+            };
             state::update(|s| {
                 s.last_write = Some(WriteResult { seq: write_seq, result, remaining });
                 s.spool = shown;
+                if let Some(result) = measure {
+                    s.spoolman.last_measure = Some(WriteResult { seq: write_seq, result, remaining: None });
+                }
             });
         }
         if atom_pressed {
@@ -338,7 +361,7 @@ fn main() -> ! {
         was_pressed = pressed;
 
         if nfc_ready {
-            poll_tag(&mut nfc, &mut tag_uid, &mut spool);
+            poll_tag(&mut nfc, &mut tag_uid, &mut spool, spoolman);
         }
     }
 }
@@ -364,7 +387,7 @@ impl embedded_hal::i2c::I2c for SharedI2c<'_, '_> {
 }
 
 /// Looks for a tag; a new one is read out once and printed, a removed one is reported.
-fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option<Spool>) {
+fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option<Spool>, spoolman: bool) {
     let uid = match nfc.inventory() {
         Ok(uid) => uid,
         Err(e) => {
@@ -379,9 +402,12 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
         line!("NFC: tag removed");
         *current = None;
         *spool = None;
+        state::request_scan(None);
         state::update(|s| {
             s.tag_uid = None;
             s.spool = None;
+            s.spoolman.tag = None;
+            s.spoolman.lookup = Lookup::None;
         });
         return;
     };
@@ -410,9 +436,14 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
             }
             *spool = print_openprinttag(&memory[..len], &uid);
             let shown = spool.clone();
+            if spoolman {
+                state::request_scan(Some(ScanRequest { uid, memory: memory[..len].to_vec() }));
+            }
             state::update(|s| {
                 s.tag_uid = Some(uid);
                 s.spool = shown;
+                s.spoolman.tag = Some(uid);
+                s.spoolman.lookup = if spoolman { Lookup::Pending } else { Lookup::None };
             });
             // Only a tag read in full counts as seen, so a failed read is tried again
             *current = Some(uid);

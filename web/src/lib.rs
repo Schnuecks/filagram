@@ -1,5 +1,6 @@
 //! Live page of the station: polls `/api/status` once a second and shows weight, spool and
-//! filament; "Nullpunkt setzen" posts to `/api/tare`, "Auf Tag schreiben" to `/api/write`.
+//! filament; "Nullpunkt setzen" posts to `/api/tare`, "Gewicht speichern" to `/api/write`,
+//! which writes the tag and, with Spoolman set up, sends the weight there too.
 //!
 //! The markup and styles are in `index.html`; `cargo xtask web` builds this crate for
 //! WebAssembly and puts it next to the page in `firmware/web/`.
@@ -25,6 +26,10 @@ thread_local! {
     static WRITE_FROM: Cell<Option<f64>> = const { Cell::new(None) };
     /// Filament on display, offered for writing; `None` while it cannot be written.
     static WRITABLE: Cell<Option<f64>> = const { Cell::new(None) };
+    /// Spoolman is set up and a tag lies on the scale, so a weight can go there.
+    static SPOOLMAN_READY: Cell<bool> = const { Cell::new(false) };
+    /// Number of the write whose Spoolman result is still to come.
+    static MEASURE_FOR: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
 #[wasm_bindgen(start)]
@@ -121,6 +126,12 @@ async fn tick() -> Result<(), JsValue> {
             if tag.is_some() { "Tag ohne OpenPrintTag-Daten." } else { "Keine Spule mit Tag erkannt." },
         );
     }
+    let sm = get(&s, "spoolman");
+    let configured = get(&sm, "configured").as_bool() == Some(true);
+    if configured && tag.is_some() {
+        rows += &row("Spoolman", Some(lookup_text(text(&sm, "lookup").as_deref(), num(&sm, "spool_id"))));
+    }
+    SPOOLMAN_READY.set(configured && tag.is_some());
     el("spool").set_inner_html(&rows);
 
     let last = get(&s, "last_tare");
@@ -140,10 +151,23 @@ async fn tick() -> Result<(), JsValue> {
     if let Some(from) = WRITE_FROM.get()
         && num(&last, "seq").unwrap_or(0.0) > from
     {
-        set_text("writenote", &write_note(text(&last, "result").as_deref(), num(&last, "remaining_g")));
+        let note = write_note(text(&last, "result").as_deref(), num(&last, "remaining_g"));
+        set_text("writenote", &if configured { format!("Tag: {note}") } else { note });
         WRITE_FROM.set(None);
+        MEASURE_FOR.set(num(&last, "seq"));
     }
-    write_button().set_disabled(WRITE_FROM.get().is_some() || WRITABLE.get().is_none());
+    let measure = get(&sm, "last_measure");
+    if let Some(seq) = MEASURE_FOR.get()
+        && num(&measure, "seq") == Some(seq)
+    {
+        let result = text(&measure, "result");
+        set_text("spoolmannote", &measure_note(result.as_deref(), num(&measure, "remaining_g")));
+        if result.as_deref() != Some("pending") {
+            MEASURE_FOR.set(None);
+        }
+    }
+    let busy = WRITE_FROM.get().is_some() || MEASURE_FOR.get().is_some();
+    write_button().set_disabled(busy || (WRITABLE.get().is_none() && !SPOOLMAN_READY.get()));
 
     let ready = get(&s, "nfc_ready").as_bool() == Some(true);
     let minutes = (num(&s, "uptime_s").unwrap_or(0.0) / 60.0).floor();
@@ -171,14 +195,20 @@ async fn tare() {
 }
 
 async fn write() {
-    let Some(filament) = WRITABLE.get() else { return };
+    let question = match (WRITABLE.get(), SPOOLMAN_READY.get()) {
+        (Some(f), true) => format!("{} g Filament auf den Tag schreiben und an Spoolman senden?", grams(Some(f))),
+        (Some(f), false) => format!("{} g Filament auf den Tag schreiben?", grams(Some(f))),
+        (None, true) => "Gewicht an Spoolman senden?".into(),
+        (None, false) => return,
+    };
     let window = web_sys::window().unwrap();
-    let question = format!("{} g Filament auf den Tag schreiben?", grams(Some(filament)));
     if !window.confirm_with_message(&question).unwrap_or(false) {
         return;
     }
     write_button().set_disabled(true);
-    set_text("writenote", "Wird auf den Tag geschrieben … Spule nicht bewegen.");
+    set_text("writenote", "Wird gespeichert … Spule nicht bewegen.");
+    set_text("spoolmannote", "");
+    MEASURE_FOR.set(None);
     let request = async {
         let s = fetch_json("/api/status", "GET").await?;
         WRITE_FROM.set(Some(num(&get(&s, "last_write"), "seq").unwrap_or(0.0)));
@@ -187,6 +217,37 @@ async fn write() {
     if request.await.is_err() {
         set_text("writenote", "Keine Verbindung zur Station.");
         WRITE_FROM.set(None);
+    }
+}
+
+/// The spool in Spoolman, in words.
+fn lookup_text(lookup: Option<&str>, spool_id: Option<f64>) -> String {
+    match (lookup, spool_id) {
+        (Some("linked"), Some(id)) => format!("Spule #{id}"),
+        (Some("unlinked"), _) => "Tag nicht verknüpft; in Spoolman beim Leser „Spoolstation“ zuordnen".into(),
+        (Some("pending"), _) => "wird abgefragt …".into(),
+        (Some("failed"), _) => "nicht erreichbar".into(),
+        _ => "–".into(),
+    }
+}
+
+/// What Spoolman answered to a weight, in words.
+fn measure_note(result: Option<&str>, remaining: Option<f64>) -> String {
+    match result {
+        Some("measured") => match remaining {
+            Some(r) => format!("Spoolman: {} g übrig.", grams(Some(r))),
+            None => "Spoolman: Gewicht übernommen.".into(),
+        },
+        Some("pending") => "Spoolman: wird gesendet …".into(),
+        Some("not_linked") => "Spoolman: Tag mit keiner Spule verknüpft.".into(),
+        Some("no_tag") => "Spoolman: kein Tag auf der Waage.".into(),
+        Some("no_weight") => "Spoolman: noch kein Gewicht gemessen.".into(),
+        Some("unsteady") => "Spoolman: Gewicht nicht ruhig, nicht gesendet.".into(),
+        Some("offline") => "Spoolman: Station ohne Netz.".into(),
+        Some("unreachable") => "Spoolman: nicht erreichbar.".into(),
+        Some("http_error") => "Spoolman: hat das Gewicht abgelehnt.".into(),
+        Some(other) => format!("Spoolman: nicht gesendet ({other})."),
+        None => String::new(),
     }
 }
 

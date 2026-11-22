@@ -1,6 +1,7 @@
 //! What the scale loop measures and the web server shows; shared between the two cores.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -26,6 +27,58 @@ pub struct Status {
     pub last_tare: Option<(u32, bool)>,
     /// Last attempt to write the weight to the tag.
     pub last_write: Option<WriteResult>,
+    pub spoolman: SpoolmanStatus,
+}
+
+/// The spool on the scale as Spoolman knows it.
+#[derive(Clone, Copy, Default)]
+pub struct SpoolmanStatus {
+    /// A Spoolman address was given at build time.
+    pub configured: bool,
+    /// The tag the lookup belongs to.
+    pub tag: Option<[u8; 8]>,
+    pub lookup: Lookup,
+    /// Last weight sent with a write; `seq` is the one of the write it belongs to.
+    pub last_measure: Option<WriteResult>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Lookup {
+    /// No tag, or Spoolman not asked yet.
+    #[default]
+    None,
+    Pending,
+    /// The tag is linked to this spool.
+    Linked(u32),
+    /// Spoolman knows no spool for the tag.
+    Unlinked,
+    /// Spoolman did not answer as expected.
+    Failed,
+}
+
+impl Lookup {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Lookup::None => "none",
+            Lookup::Pending => "pending",
+            Lookup::Linked(_) => "linked",
+            Lookup::Unlinked => "unlinked",
+            Lookup::Failed => "failed",
+        }
+    }
+}
+
+/// A tag for Spoolman to look up, with its memory for the server-side decoder.
+pub struct ScanRequest {
+    pub uid: [u8; 8],
+    pub memory: Vec<u8>,
+}
+
+/// A gross weight for Spoolman, for the spool of a tag.
+pub struct MeasureRequest {
+    pub seq: u32,
+    pub uid: [u8; 8],
+    pub gross: f32,
 }
 
 /// Outcome of writing the remaining filament to the tag.
@@ -96,7 +149,29 @@ pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
     uptime_s: 0,
     last_tare: None,
     last_write: None,
+    spoolman: SpoolmanStatus { configured: false, tag: None, lookup: Lookup::None, last_measure: None },
 }));
+
+/// Set by the scale loop, taken by the Spoolman task on the other core.
+static SCAN_REQUEST: Mutex<RefCell<Option<ScanRequest>>> = Mutex::new(RefCell::new(None));
+static MEASURE_REQUEST: Mutex<RefCell<Option<MeasureRequest>>> = Mutex::new(RefCell::new(None));
+
+/// Replaces a scan not sent yet; `None` drops it, for a tag taken away.
+pub fn request_scan(scan: Option<ScanRequest>) {
+    critical_section::with(|cs| *SCAN_REQUEST.borrow_ref_mut(cs) = scan);
+}
+
+pub fn take_scan_request() -> Option<ScanRequest> {
+    critical_section::with(|cs| SCAN_REQUEST.borrow_ref_mut(cs).take())
+}
+
+pub fn request_measure(measure: MeasureRequest) {
+    critical_section::with(|cs| *MEASURE_REQUEST.borrow_ref_mut(cs) = Some(measure));
+}
+
+pub fn take_measure_request() -> Option<MeasureRequest> {
+    critical_section::with(|cs| MEASURE_REQUEST.borrow_ref_mut(cs).take())
+}
 
 /// Set by the web page, taken by the scale loop.
 static TARE_REQUEST: AtomicBool = AtomicBool::new(false);

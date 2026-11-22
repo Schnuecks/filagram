@@ -4,6 +4,7 @@
 //! a live page on port 80: `/` is the page with its WebAssembly (built from the `web` crate by
 //! `cargo xtask web`), `/api/status` the data as JSON, a POST to `/api/tare` sets and
 //! stores the zero, and a POST to `/api/write` writes the filament on the scale to the tag.
+//! With a Spoolman address, the task in `spoolman.rs` reports to Spoolman as well.
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -56,8 +57,8 @@ async fn run(spawner: Spawner, wifi: WIFI<'static>, ssid: &'static str, password
 
     let mut dhcp = embassy_net::DhcpConfig::default();
     dhcp.hostname = HOSTNAME.try_into().ok();
-    // DHCP and one socket per HTTP task
-    static RESOURCES: StaticCell<StackResources<{ HTTP_SOCKETS + 1 }>> = StaticCell::new();
+    // DHCP, one socket per HTTP task and one for Spoolman
+    static RESOURCES: StaticCell<StackResources<{ HTTP_SOCKETS + 2 }>> = StaticCell::new();
     let (stack, runner) = embassy_net::new(
         Interface::station(),
         embassy_net::Config::dhcpv4(dhcp),
@@ -70,6 +71,10 @@ async fn run(spawner: Spawner, wifi: WIFI<'static>, ssid: &'static str, password
     spawner.spawn(address_task(stack).unwrap());
     for _ in 0..HTTP_SOCKETS {
         spawner.spawn(http_task(stack).unwrap());
+    }
+    match crate::spoolman::address() {
+        Some(server) => spawner.spawn(crate::spoolman::task(stack, server).unwrap()),
+        None => line!("SPOOLMAN: no address in wifi.conf, the station leaves Spoolman alone"),
     }
 }
 
@@ -221,6 +226,22 @@ fn status_json(s: &Status) -> String {
             j.push('}');
         }
         None => j.push_str(",\"last_write\":null"),
+    }
+    let sm = &s.spoolman;
+    let _ = write!(j, ",\"spoolman\":{{\"configured\":{},\"lookup\":\"{}\",", sm.configured, sm.lookup.as_str());
+    match sm.lookup {
+        crate::state::Lookup::Linked(id) => {
+            let _ = write!(j, "\"spool_id\":{},", id);
+        }
+        _ => j.push_str("\"spool_id\":null,"),
+    }
+    match sm.last_measure {
+        Some(m) => {
+            let _ = write!(j, "\"last_measure\":{{\"seq\":{},\"result\":\"{}\",", m.seq, m.result);
+            field_f32(&mut j, "remaining_g", m.remaining);
+            j.push_str("}}");
+        }
+        None => j.push_str("\"last_measure\":null}"),
     }
     j.push_str(",\"tag_uid\":");
     match s.tag_uid {

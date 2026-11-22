@@ -16,6 +16,9 @@ fn main() {
 /// Keys for the name: ssid, name, wlan, wifi, netz, netzwerk. For the password: password,
 /// passwort, pass, pw, kennwort, key, schlüssel. Without keys, the first line is the name
 /// and the second the password. Without the file the firmware runs without Wi-Fi, as in CI.
+///
+/// `spoolman=http://192.168.195.250:7912` names the Spoolman the station reports to; an IP
+/// address, not a host name. Without it the station leaves Spoolman alone.
 fn wifi_credentials() {
     let path = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("wifi.conf");
     println!("cargo:rerun-if-changed={}", path.display());
@@ -26,6 +29,7 @@ fn wifi_credentials() {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let mut ssid = None;
     let mut password = None;
+    let mut spoolman = None;
     let mut bare = Vec::new();
     for line in &lines {
         match split_key(line) {
@@ -33,6 +37,7 @@ fn wifi_credentials() {
             Some((_, value)) if value.is_empty() => {}
             Some((key, value)) if is_ssid_key(&key) => ssid = Some(value),
             Some((key, value)) if is_password_key(&key) => password = Some(value),
+            Some((key, value)) if key == "spoolman" => spoolman = Some(value),
             _ => bare.push(unquote(line)),
         }
     }
@@ -45,6 +50,9 @@ fn wifi_credentials() {
     };
     println!("cargo:rustc-env=SPOOL_WIFI_SSID={ssid}");
     println!("cargo:rustc-env=SPOOL_WIFI_PASSWORD={password}");
+    if let Some(url) = spoolman {
+        println!("cargo:rustc-env=SPOOL_SPOOLMAN_URL={url}");
+    }
 }
 
 /// `key=value` or `key: value`, the key lower case and stripped of quotes.
