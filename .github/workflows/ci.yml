@@ -141,7 +141,7 @@ jobs:
           # Station housing in its three variants
           for v in lean solid premium; do
             parts="base plate cone"
-            [ "$v" = solid ] && parts="$parts cable_insert"
+            [ "$v" = solid ] && parts="$parts fit_cable"
             [ "$v" = premium ] && parts="$parts inlay"
             for p in $parts; do
               openscad -D "variant=\"$v\"" -D "part=\"$p\"" -o "models/station-$v-$p.stl" hardware/station.scad

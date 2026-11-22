@@ -15,8 +15,8 @@
 // part = "inlay"     tag mark inlay (premium only), in a second colour
 // part = "fit_base"  test piece: hub, Atom and NFC pockets and the USB opening, to print first
 // part = "fit_plate" test piece: plate skirt and pegs over the load block
-// part = "fit"       both test pieces on one bed
-// part = "cable_insert"  narrows the cable notch for thin USB cables (solid, premium)
+// part = "fit"       all test pieces on one bed
+// part = "fit_cable" test piece (solid): floor and wall with the cable exit and the labyrinth
 //
 // In all variants the plate rests only on the load block of the Mini Scales unit, its rim
 // 1 mm above overload stops of the base. The NFC reader sits on a pedestal just under the
@@ -265,6 +265,11 @@ module solid_base() {
         feet_recesses(base_d / 2 - 14);
     }
     inside();
+    // Labyrinth on the floor between the passage from the Atom and the cable exit
+    funnel = (base_d / 2 - wall - usb_funnel_in) * [sin(usb_exit_angle), cos(usb_exit_angle)];
+    passage = [0, base_d / 2 - 2 * wall - 6];
+    to = passage - funnel;
+    translate([funnel[0], funnel[1], floor_t - e]) rotate([0, 0, atan2(to[1], to[0]) + 90]) labyrinth();
 }
 
 module solid_plate() {
@@ -367,24 +372,56 @@ module plate_pegs() {
 }
 
 // Cable exit open to the bottom: the cable is pressed in from below, no plug has to pass. A
-// channel through the floor leads it down to the table. Sized for the thickest cable; the
-// insert narrows it for thin ones.
+// channel through the floor leads it down to the table. Sized for the thickest cable; any
+// thinner one is held by the labyrinth in front of it, not by the channel.
 usb_cable_d = 7.0;              // thickest USB cable
-usb_thin_d = 4.0;               // thin cable, held by the insert
 usb_notch_w = usb_cable_d + 0.5;
 usb_notch_h = usb_cable_d + 2;
+usb_funnel_in = 22;             // funnel inside the wall, from the wall's inner face
 module usb_notch(r) {
     w = usb_notch_w;
-    translate([-w / 2, r - wall - 22, -e]) cube([w, 40, usb_notch_h]);
+    translate([-w / 2, r - wall - usb_funnel_in, -e]) cube([w, 40, usb_notch_h]);
     // Funnel inside, so the cable finds the channel
-    translate([0, r - wall - 22, -e]) cylinder(d = w + 4, h = floor_t + 2 * e, $fn = 32);
+    translate([0, r - wall - usb_funnel_in, -e]) cylinder(d = w + 4, h = floor_t + 2 * e, $fn = 32);
 }
 
-// Clamped into the floor channel just inside the wall; holds a thin cable
-module cable_insert() {
-    difference() {
-        cube([usb_notch_w - 0.3, 6, usb_notch_h - 0.3]);
-        translate([(usb_notch_w - 0.3 - (usb_thin_d + 0.6)) / 2, -e, -e]) cube([usb_thin_d + 0.6, 6 + 2 * e, usb_thin_d + 1]);
+// Strain relief for any cable from 3 to 7 mm: staggered ribs on the floor that the cable is
+// laid through in an S, so the bends hold it, not a clamp of one size. Ribs along -Y from the
+// origin, which sits on the funnel; each rib reaches `lab_bite` past the cable's line.
+lab_ribs = 3;
+lab_first = 12;         // first rib from the funnel centre, its foot clear of the funnel
+lab_pitch = 15;         // rib to rib; leaves 9 mm, room for a 7 mm cable to change sides
+lab_t = 6;              // rib thickness, with round ends
+lab_len = 13;
+lab_h = 10;             // on the floor; the plate is far higher
+lab_bite = 2.5;
+// Straight flanks with a slight outward curve near the top, so the cable lies under a
+// small lip and does not slide out upwards; at most about 20 degrees, printable without
+// supports. Below the lip the gap between ribs stays as it was.
+lab_lip = 0.8;
+module rib() {
+    r = lab_t / 2;
+    // Height and radius of the rounded outline, from the foot (a fillet against breaking
+    // off at the floor) up to the lip and its rounded top edge
+    profile = [
+        [0, r + 2], [2, r],
+        [lab_h - 3.5, r], [lab_h - 2.6, r + 0.25 * lab_lip], [lab_h - 1.7, r + 0.6 * lab_lip],
+        [lab_h - 0.8, r + lab_lip], [lab_h, r + 0.6 * lab_lip]
+    ];
+    for (i = [0 : len(profile) - 2]) hull() {
+        outline(profile[i][1], profile[i][0]);
+        outline(profile[i + 1][1], profile[i + 1][0] - e);
+    }
+    module outline(radius, z) {
+        translate([0, 0, z]) hull() for (x = [r, lab_len - r]) translate([x, 0, 0]) cylinder(r = radius, h = e, $fn = 40);
+    }
+}
+module labyrinth() {
+    for (k = [0 : lab_ribs - 1]) {
+        side = k % 2 == 0 ? 1 : -1;
+        // From the outside in, so the tip ends lab_bite over the line
+        translate([side * (lab_len - lab_bite), -(lab_first + k * lab_pitch), 0])
+            mirror([side > 0 ? 1 : 0, 0, 0]) rib();
     }
 }
 
@@ -436,16 +473,19 @@ module fit_base() {
     }
 }
 
-// Solid: a stretch of floor and wall with the cable exit, for the cable and the insert
+// Solid: a stretch of floor and wall with the cable exit and the labyrinth in front of it
 module fit_cable() {
-    l = 26;     // floor inside the wall, to the funnel and a bit beyond
+    l = usb_funnel_in + 4;                          // funnel to the wall's inner face, and a bit
+    inner = lab_first + (lab_ribs - 1) * lab_pitch + lab_t / 2 + 5;   // past the last rib
+    funnel_y = l + wall - wall - usb_funnel_in;
     difference() {
         union() {
-            translate([-15, 0, 0]) cube([30, l, floor_t]);
-            translate([-15, l, 0]) cube([30, wall, usb_notch_h + 4]);
+            translate([-20, funnel_y - inner, 0]) cube([40, l - funnel_y + inner, floor_t]);
+            translate([-20, l, 0]) cube([40, wall, usb_notch_h + 4]);
         }
         usb_notch(l + wall);
     }
+    translate([0, funnel_y, floor_t - e]) labyrinth();
 }
 
 // Scale pocket with its pegs, as on the floor of the base
@@ -528,11 +568,10 @@ else if (part == "fit") {
     fit_base();
     translate([40, 68, 0]) fit_plate();
     translate([105, 68, 0]) fit_scale();
-    if (variant == "solid") {
-        translate([0, 68, 0]) fit_cable();
-        translate([-14, 112, 0]) rotate([90, 0, 0]) cable_insert();
-    }
+    if (variant == "solid") translate([-6, 120, 0]) fit_cable();
 }
+// Cable exit test (solid): floor and wall with the channel, and the labyrinth
+else if (part == "fit_cable") fit_cable();
 // Upside down like the plate
 else if (part == "fit_plate") fit_plate();
-else if (part == "cable_insert") rotate([90, 0, 0]) cable_insert();
+
