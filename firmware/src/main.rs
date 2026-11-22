@@ -15,9 +15,13 @@
 //! It needs the empty spool and full weight, a steady reading and the tag still on the
 //! scale; only the changed blocks are written, then read back and compared.
 //!
-//! Spoolman: with `spoolman=` in `wifi.conf`, each tag laid on is reported to Spoolman, and
+//! Spoolman: with a Spoolman address set, each tag laid on is reported to Spoolman, and
 //! the same write sends the gross weight to the spool the tag is linked to there (see
 //! `spoolman.rs`).
+//!
+//! Settings: Wi-Fi and the Spoolman address live in flash (`settings.rs`). Improv over USB
+//! sets the Wi-Fi from a browser (`improv.rs`); `wifi.conf` at build time only gives the
+//! values used until something is stored.
 //!
 //! Zero: with the spool plate on and no spool, press "Nullpunkt setzen" on the web page;
 //! with the plate off, the button on top of the Atom does the same. The zero is stored in flash and used after every start, so a spool may lie on the scale
@@ -31,8 +35,10 @@
 extern crate alloc;
 
 mod empty_spools;
+mod improv;
 mod json;
 mod net;
+mod settings;
 mod spoolman;
 mod state;
 mod tagdata;
@@ -90,9 +96,6 @@ const HEAP_SIZE: usize = 48 * 1024;
 /// Wi-Fi buffers; RAM the bootloader used and hands back.
 const WIFI_HEAP_SIZE: usize = 64 * 1024;
 const NET_STACK_SIZE: usize = 16 * 1024;
-/// Wi-Fi credentials from `wifi.conf` at build time; without them the station stays offline.
-const WIFI_SSID: Option<&str> = option_env!("SPOOL_WIFI_SSID");
-const WIFI_PASSWORD: Option<&str> = option_env!("SPOOL_WIFI_PASSWORD");
 /// Below the empty spool by more than this, the scale and the tag do not fit together.
 const FILAMENT_TOLERANCE_G: f32 = 20.0;
 /// Largest tag memory read out; an ICODE SLIX2 holds 320 bytes.
@@ -129,23 +132,30 @@ fn main() -> ! {
     esp_alloc::heap_allocator!(size: HEAP_SIZE);
     let delay = Delay::new();
 
-    // Wi-Fi and the web server run on the second core; this core keeps the scale and the reader
-    if let (Some(ssid), Some(password)) = (WIFI_SSID, WIFI_PASSWORD) {
+    // Settings first, before the network starts with them; core 1 is parked while the
+    // flash is written
+    let mut flash = FlashStorage::new(peripherals.FLASH).multicore_auto_park();
+    let stored = load_settings(&mut flash);
+    line!("settings: {}", if stored.is_some() { "from flash" } else { "built in" });
+    settings::init(stored);
+
+    // Wi-Fi, the web server and Improv run on the second core; this core keeps the scale and
+    // the reader. The radio starts even without a network, so Improv can set one.
+    {
         esp_alloc::heap_allocator!(#[ram(reclaimed)] size: WIFI_HEAP_SIZE);
         let timg0 = TimerGroup::new(peripherals.TIMG0);
         esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
         let rng = Rng::new();
         let seed = (u64::from(rng.random()) << 32) | u64::from(rng.random());
         let wifi = peripherals.WIFI;
+        let usb = esp_hal::usb::usb_serial_jtag::UsbSerialJtag::new(peripherals.USB_DEVICE);
         static NET_STACK: ConstStaticCell<Stack<NET_STACK_SIZE>> = ConstStaticCell::new(Stack::new());
         esp_rtos::start_second_core(peripherals.CPU_CTRL, peripherals.FROM_CPU_INTR1, NET_STACK.take(), move || {
             static EXECUTOR: StaticCell<esp_rtos::embassy::Executor> = StaticCell::new();
             EXECUTOR.init(esp_rtos::embassy::Executor::new()).run(move |spawner| {
-                spawner.spawn(net::start(spawner, wifi, ssid, password, seed).unwrap());
+                spawner.spawn(net::start(spawner, wifi, usb, seed).unwrap());
             });
         });
-    } else {
-        line!("WIFI: no wifi.conf at build time, the station stays offline");
     }
     delay.delay_millis(STARTUP_MS);
 
@@ -239,10 +249,9 @@ fn main() -> ! {
     if !nfc_ready {
         line!("NFC: the scale runs without the reader");
     }
-    let spoolman = WIFI_SSID.is_some() && spoolman::address().is_some();
     state::update(|s| {
         s.nfc_ready = nfc_ready;
-        s.spoolman.configured = spoolman;
+        s.spoolman.configured = settings::spoolman_configured();
     });
     let mut tag_uid: Option<Uid> = None;
     let mut spool: Option<Spool> = None;
@@ -269,8 +278,6 @@ fn main() -> ! {
     .unwrap();
     let _ = led.write([RGB8::default()]);
 
-    // Core 1 runs the network; it is parked while the zero is written
-    let mut flash = FlashStorage::new(peripherals.FLASH).multicore_auto_park();
     let mut zero = match load_zero(&mut flash) {
         Some(zero) => {
             line!("zero loaded from flash: raw={}", zero);
@@ -310,7 +317,7 @@ fn main() -> ! {
             line!("NFC: write weight: {}", result);
             let shown = spool.clone();
             // Spoolman takes the gross weight and its own empty spool weight
-            let measure = match (spoolman, tag_uid, last_reading) {
+            let measure = match (settings::spoolman_configured(), tag_uid, last_reading) {
                 (false, ..) => None,
                 (true, None, _) => Some("no_tag"),
                 (true, _, None) => Some("no_weight"),
@@ -341,6 +348,10 @@ fn main() -> ! {
             }
             state::update(|s| s.last_program = Some(WriteResult { seq: program.seq, result, remaining }));
         }
+        if settings::take_save_request() {
+            let stored = store_settings(&mut flash, &settings::get());
+            line!("settings: {}", if stored { "stored in flash" } else { "could not be stored" });
+        }
         if atom_pressed {
             // Wait for release, so the hand is off the station while the zero is taken
             while button.is_low() {
@@ -366,6 +377,7 @@ fn main() -> ! {
                 s.weight = Some(grams);
                 s.spread = spread_g;
                 s.uptime_s = uptime_s;
+                s.spoolman.configured = settings::spoolman_configured();
             });
         }
 
@@ -376,7 +388,7 @@ fn main() -> ! {
         was_pressed = pressed;
 
         if nfc_ready {
-            poll_tag(&mut nfc, &mut tag_uid, &mut spool, spoolman);
+            poll_tag(&mut nfc, &mut tag_uid, &mut spool, settings::spoolman_configured());
         }
     }
 }
@@ -855,6 +867,25 @@ fn store_zero(flash: &mut FlashStorage<'_>, zero: i32) -> bool {
     record[4..8].copy_from_slice(&zero.to_le_bytes());
     record[8..12].copy_from_slice(&(!(zero as u32)).to_le_bytes());
     entry.as_flash_region(flash).write(0, &record).is_ok() && load_zero(flash) == Some(zero)
+}
+
+fn load_settings(flash: &mut FlashStorage<'_>) -> Option<settings::Settings> {
+    let entry = nvs_partition(flash)?;
+    let mut record = [0u8; settings::MAX_LEN];
+    entry.as_flash_region(flash).read(settings::OFFSET, &mut record).ok()?;
+    settings::Settings::decode(&record)
+}
+
+fn store_settings(flash: &mut FlashStorage<'_>, settings: &settings::Settings) -> bool {
+    let Some(entry) = nvs_partition(flash) else {
+        return false;
+    };
+    let record = settings.encode();
+    if record.len() > settings::MAX_LEN {
+        return false;
+    }
+    entry.as_flash_region(flash).write(settings::OFFSET, &record).is_ok()
+        && load_settings(flash).as_ref() == Some(settings)
 }
 
 fn nvs_partition(flash: &mut FlashStorage<'_>) -> Option<partitions::PartitionEntry> {

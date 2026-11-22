@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spoolstation einrichten</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
+<style>
+:root { --bg: #f6f6f4; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e3de; --accent: #2f6f4f; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161615; --card: #20201e; --text: #ececea; --muted: #9a9a94; --line: #34342f; --accent: #6fbf94; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+main { max-width: 560px; margin: 0 auto; padding: 24px 16px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+.lead { color: var(--muted); margin: 0 0 20px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; margin-bottom: 12px; }
+ol { padding-left: 20px; margin: 0; }
+li { margin: 6px 0; }
+.install { text-align: center; padding: 24px; }
+.foot { color: var(--muted); font-size: 14px; }
+esp-web-install-button button, .button { font: inherit; padding: 10px 20px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Spoolstation einrichten</h1>
+  <p class="lead">Firmware aufspielen und WLAN eintragen, direkt aus dem Browser.</p>
+
+  <div class="card">
+    <ol>
+      <li>Die Station per USB-C an diesen Rechner anschließen.</li>
+      <li>Auf „Installieren“ klicken und den Anschluss der Station wählen (meist „USB JTAG/serial debug unit“).</li>
+      <li>Nach dem Aufspielen fragt die Seite nach WLAN-Name und Passwort. Die Station verbindet sich und zeigt einen Knopf, der ihre Seite öffnet.</li>
+      <li>Auf der Seite der Station unter „Einstellungen“ bei Bedarf die Spoolman-Adresse eintragen.</li>
+    </ol>
+  </div>
+
+  <div class="card install">
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate" class="button">Installieren</button>
+      <span slot="unsupported">Dieser Browser kann nicht per USB mit der Station sprechen. Bitte Chrome, Edge oder Firefox ab Version 151 auf einem Rechner nehmen.</span>
+      <span slot="not-allowed">Die Seite muss über HTTPS oder von localhost geladen sein.</span>
+    </esp-web-install-button>
+  </div>
+
+  <div class="card foot">
+    Ist die Station schon eingerichtet, erkennt die Seite das und bietet ein Update an. Einstellungen und Nullpunkt bleiben dabei erhalten. Nur bei einer Neuinstallation mit Löschen sind sie weg.
+  </div>
+</main>
+</body>
+</html>

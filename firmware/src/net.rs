@@ -1,6 +1,6 @@
 //! Wi-Fi station and web server on the second core.
 //!
-//! The station joins the network named in `wifi.conf`, takes an address over DHCP and serves
+//! The station joins the network from the settings, takes an address over DHCP and serves
 //! a live page on port 80: `/` is the page with its WebAssembly (built from the `web` crate by
 //! `cargo xtask web`), `/api/status` the data as JSON, a POST to `/api/tare` sets and
 //! stores the zero, and a POST to `/api/write` writes the filament on the scale to the tag.
@@ -10,17 +10,23 @@ use alloc::string::String;
 use alloc::vec;
 use core::fmt::Write as _;
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use embassy_executor::Spawner;
+use embassy_futures::select::{Either, select};
 use embassy_net::tcp::TcpSocket;
 use embassy_net::{Runner, Stack, StackResources};
 use embassy_time::{Duration, Timer};
 use embedded_io_async::Write as _;
+use esp_hal::Blocking;
 use esp_hal::peripherals::WIFI;
+use esp_hal::usb::usb_serial_jtag::UsbSerialJtag;
 use esp_println::print;
 use esp_radio::wifi::sta::StationConfig;
 use esp_radio::wifi::{AuthenticationMethodConfig, Config, ControllerConfig, Interface, WifiController};
 use static_cell::StaticCell;
 
+use crate::settings;
 use crate::state::{self, Status};
 use crate::tagdata::TagData;
 
@@ -39,19 +45,18 @@ macro_rules! line {
     }};
 }
 
-/// Started on the second core's executor: joins the network and serves the page.
+/// Started on the second core's executor: joins the network, serves the page and listens
+/// for Improv on USB.
 #[embassy_executor::task]
-pub async fn start(spawner: Spawner, wifi: WIFI<'static>, ssid: &'static str, password: &'static str, seed: u64) {
-    run(spawner, wifi, ssid, password, seed).await;
+pub async fn start(spawner: Spawner, wifi: WIFI<'static>, usb: UsbSerialJtag<'static, Blocking>, seed: u64) {
+    run(spawner, wifi, usb, seed).await;
 }
 
-async fn run(spawner: Spawner, wifi: WIFI<'static>, ssid: &'static str, password: &'static str, seed: u64) {
-    let station = Config::Station(
-        StationConfig::default().with_ssid(ssid.try_into().expect("SSID too long")).with_authentication(
-            AuthenticationMethodConfig::Wpa2Personal(password.try_into().expect("password too long")),
-        ),
-    );
-    let controller = match WifiController::new(wifi, ControllerConfig::default().with_initial_config(station)) {
+async fn run(spawner: Spawner, wifi: WIFI<'static>, usb: UsbSerialJtag<'static, Blocking>, seed: u64) {
+    // Improv first: a browser asks for it within 1.5 s of opening the port, which restarts
+    // the station, and starting the radio takes a while
+    spawner.spawn(crate::improv::task(usb).unwrap());
+    let controller = match WifiController::new(wifi, ControllerConfig::default()) {
         Ok(c) => c,
         Err(e) => {
             line!("WIFI: start failed: {:?}", e);
@@ -70,32 +75,94 @@ async fn run(spawner: Spawner, wifi: WIFI<'static>, ssid: &'static str, password
         seed,
     );
 
-    spawner.spawn(connection(controller, ssid).unwrap());
+    spawner.spawn(connection(controller).unwrap());
     spawner.spawn(net_task(runner).unwrap());
     spawner.spawn(address_task(stack).unwrap());
     for _ in 0..HTTP_SOCKETS {
         spawner.spawn(http_task(stack).unwrap());
     }
-    match crate::spoolman::address() {
-        Some(server) => spawner.spawn(crate::spoolman::task(stack, server).unwrap()),
-        None => line!("SPOOLMAN: no address in wifi.conf, the station leaves Spoolman alone"),
+    spawner.spawn(crate::spoolman::task(stack).unwrap());
+}
+
+/// Generation of the credentials the last connect attempt used, and how it went; Improv
+/// waits on these.
+static TRIED_GEN: AtomicU32 = AtomicU32::new(0);
+static CONNECTED_GEN: AtomicU32 = AtomicU32::new(0);
+
+/// The outcome of the connect attempt with credentials of generation `generation`:
+/// `Some(true)` once connected, `Some(false)` if that failed, `None` while it runs.
+pub fn connect_result(generation: u32) -> Option<bool> {
+    if CONNECTED_GEN.load(Ordering::Relaxed) == generation {
+        Some(true)
+    } else if TRIED_GEN.load(Ordering::Relaxed) == generation {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Resolves once the credentials change from generation `generation`.
+async fn changed(generation: u32) {
+    while settings::wifi_gen() == generation {
+        Timer::after(Duration::from_millis(200)).await;
     }
 }
 
 #[embassy_executor::task]
-async fn connection(mut controller: WifiController<'static>, ssid: &'static str) {
+async fn connection(mut controller: WifiController<'static>) {
     loop {
-        line!("WIFI: connecting to {:?}", ssid);
-        match controller.connect_async().await {
-            Ok(_) => {
+        let generation = settings::wifi_gen();
+        let Some((ssid, password)) = settings::wifi() else {
+            line!("WIFI: no network set; set one over USB with Improv");
+            changed(generation).await;
+            continue;
+        };
+        let auth = if password.is_empty() {
+            Some(AuthenticationMethodConfig::Open)
+        } else {
+            password.as_str().try_into().ok().map(AuthenticationMethodConfig::WpaWpa2Personal)
+        };
+        let config =
+            ssid.as_str().try_into().ok().zip(auth).map(|(ssid, auth)| {
+                Config::Station(StationConfig::default().with_ssid(ssid).with_authentication(auth))
+            });
+        let applied = match config {
+            Some(config) => {
+                controller.set_config(&config).map_err(|e| line!("WIFI: settings refused: {:?}", e)).is_ok()
+            }
+            None => {
+                line!("WIFI: name or password too long");
+                false
+            }
+        };
+        if !applied {
+            TRIED_GEN.store(generation, Ordering::Relaxed);
+            changed(generation).await;
+            continue;
+        }
+        line!("WIFI: connecting to {:?}", ssid.as_str());
+        match select(controller.connect_async(), changed(generation)).await {
+            Either::First(Ok(_)) => {
                 line!("WIFI: connected");
-                let _ = controller.wait_for_disconnect_async().await;
-                line!("WIFI: disconnected");
+                CONNECTED_GEN.store(generation, Ordering::Relaxed);
+                TRIED_GEN.store(generation, Ordering::Relaxed);
+                if let Either::Second(()) = select(controller.wait_for_disconnect_async(), changed(generation)).await {
+                    line!("WIFI: new network, disconnecting");
+                    let _ = controller.disconnect_async().await;
+                } else {
+                    line!("WIFI: disconnected");
+                }
+                CONNECTED_GEN.store(0, Ordering::Relaxed);
                 state::update(|s| s.ip = None);
             }
-            Err(e) => line!("WIFI: connect failed: {:?}", e),
+            Either::First(Err(e)) => {
+                line!("WIFI: connect failed: {:?}", e);
+                TRIED_GEN.store(generation, Ordering::Relaxed);
+                select(Timer::after(Duration::from_millis(RECONNECT_MS)), changed(generation)).await;
+            }
+            // New credentials while connecting: start over with them
+            Either::Second(()) => {}
         }
-        Timer::after(Duration::from_millis(RECONNECT_MS)).await;
     }
 }
 
@@ -174,6 +241,14 @@ async fn http_task(stack: Stack<'static>) {
                 state::request_tag_write(&TagData::from_json(body_text));
                 ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
             }
+            Some(("POST", "/api/settings")) => match save_settings(body_text) {
+                Ok(()) => ("200 OK", "application/json", Body::Static(b"{\"ok\":true}")),
+                Err(reason) => {
+                    let mut j = String::new();
+                    let _ = write!(j, "{{\"ok\":false,\"error\":\"{}\"}}", reason);
+                    ("400 Bad Request", "application/json", Body::Owned(j))
+                }
+            },
             Some(("POST", "/api/spoolman/fill")) => {
                 state::request_fill();
                 ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
@@ -270,6 +345,12 @@ fn status_json(s: &Status) -> String {
         }
         None => j.push_str(",\"spoolman_fill\":null"),
     }
+    let current = settings::get();
+    j.push_str(",\"settings\":{");
+    field_str(&mut j, "ssid", current.ssid.as_deref());
+    j.push(',');
+    field_str(&mut j, "spoolman", current.spoolman.as_deref());
+    j.push('}');
     let sm = &s.spoolman;
     let _ = write!(j, ",\"spoolman\":{{\"configured\":{},\"lookup\":\"{}\",", sm.configured, sm.lookup.as_str());
     match sm.lookup {
@@ -328,6 +409,21 @@ fn status_json(s: &Status) -> String {
     }
     j.push('}');
     j
+}
+
+/// Changes from the settings card: the Spoolman address, empty for none. Stored in flash by
+/// the scale loop.
+fn save_settings(body: &str) -> Result<(), &'static str> {
+    let Some(url) = crate::json::string(body, "spoolman") else {
+        return Err("no_spoolman");
+    };
+    let url = url.trim();
+    if !url.is_empty() && crate::spoolman::parse_address(url).is_none() {
+        return Err("bad_address");
+    }
+    settings::set_spoolman(Some(url.into()));
+    settings::request_save();
+    Ok(())
 }
 
 /// The form data, with the member names `TagData::from_json` reads.

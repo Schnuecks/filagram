@@ -333,24 +333,24 @@ fn button(id: &str) -> HtmlButtonElement {
     el(id).unchecked_into()
 }
 
-fn on_click(id: &str, f: impl FnMut() + 'static) {
+pub(crate) fn on_click(id: &str, f: impl FnMut() + 'static) {
     let c = Closure::<dyn FnMut()>::new(f);
     el(id).set_onclick(Some(c.as_ref().unchecked_ref()));
     c.forget();
 }
 
-fn on_input(id: &str, f: impl FnMut() + 'static) {
+pub(crate) fn on_input(id: &str, f: impl FnMut() + 'static) {
     let c = Closure::<dyn FnMut()>::new(f);
     el(id).set_oninput(Some(c.as_ref().unchecked_ref()));
     c.forget();
 }
 
 /// The `value` of an input or select.
-fn value(id: &str) -> String {
+pub(crate) fn value(id: &str) -> String {
     Reflect::get(&el(id), &"value".into()).ok().and_then(|v| v.as_string()).unwrap_or_default()
 }
 
-fn set_value(id: &str, v: &str) {
+pub(crate) fn set_value(id: &str, v: &str) {
     let _ = Reflect::set(&el(id), &"value".into(), &v.into());
 }
 

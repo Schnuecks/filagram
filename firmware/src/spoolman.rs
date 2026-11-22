@@ -10,7 +10,7 @@
 //! from `GET /api/v1/spool/{id}` and turns it into OpenPrintTag fields, which the scale loop
 //! writes to the tag as a whole.
 //!
-//! The address comes from `spoolman=` in `wifi.conf`, an IP address with an optional port.
+//! The address comes from the settings (`settings.rs`), an IP address with an optional port.
 //! The requests are HTTP/1.0, so no answer comes chunked.
 
 use alloc::string::String;
@@ -47,12 +47,9 @@ macro_rules! line {
     }};
 }
 
-/// From `spoolman=` in `wifi.conf` at build time.
-const URL: Option<&str> = option_env!("SPOOL_SPOOLMAN_URL");
-
-/// Where Spoolman listens, if an address was given at build time and makes sense.
+/// Where Spoolman listens, if an address is set and makes sense.
 pub fn address() -> Option<IpEndpoint> {
-    URL.and_then(parse_address)
+    crate::settings::spoolman_url().as_deref().and_then(parse_address)
 }
 
 /// `http://192.168.1.2:7912` or `192.168.1.2`, with or without a trailing slash.
@@ -74,11 +71,29 @@ pub fn parse_address(url: &str) -> Option<IpEndpoint> {
 }
 
 #[embassy_executor::task]
-pub async fn task(stack: Stack<'static>, server: IpEndpoint) {
-    line!("SPOOLMAN: reporting to {}", server);
+pub async fn task(stack: Stack<'static>) {
     let mut last_check = Instant::now();
+    let mut reported: Option<IpEndpoint> = None;
     loop {
         Timer::after(Duration::from_millis(POLL_MS)).await;
+        // The address may change on the web page; without one, requests are dropped
+        let server = address();
+        if server != reported {
+            match server {
+                Some(s) => line!("SPOOLMAN: reporting to {}", s),
+                None => line!("SPOOLMAN: no address set, the station leaves Spoolman alone"),
+            }
+            reported = server;
+        }
+        let Some(server) = server else {
+            let _ = (state::take_scan_request(), state::take_measure_request());
+            if let Some(seq) = state::take_fill_ask() {
+                state::update(|s| {
+                    s.spoolman_fill = Some(FillResult { seq, result: "not_configured", spool_id: None, data: None })
+                });
+            }
+            continue;
+        };
         // A tag linked in Spoolman after it was laid on, without a scan that would pop up
         // in a browser each time
         if last_check.elapsed() >= Duration::from_secs(RECHECK_S) {

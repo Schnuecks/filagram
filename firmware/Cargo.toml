@@ -23,6 +23,7 @@ esp-alloc = { version = "0.11", features = ["esp32s3"] }
 embassy-executor = "0.10"
 embassy-net = { version = "0.9", features = ["tcp", "dhcpv4", "dhcpv4-hostname", "medium-ethernet", "proto-ipv4"] }
 embassy-time = "0.5"
+embassy-futures = "0.1"
 esp-radio = { version = "=1.0.0-beta.1", features = ["esp32s3", "wifi"] }
 esp-rtos = { version = "0.4", features = ["esp32s3", "esp-radio", "embassy", "esp-alloc"] }
 static_cell = "2.1"

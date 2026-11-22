@@ -83,6 +83,17 @@ details.card[open] > summary { margin-bottom: 8px; }
   <div class="foot" id="f_tagnote"></div>
   <div class="foot" id="formnote"></div>
 </details>
+<details class="card" id="settingscard">
+  <summary class="label">Einstellungen</summary>
+  <div class="form">
+    <label>WLAN</label><span id="s_ssid">–</span>
+    <div class="foot wide">Das WLAN wird über USB eingerichtet, auf der Installationsseite der Station.</div>
+    <label for="s_spoolman">Spoolman</label><input id="s_spoolman" autocomplete="off" placeholder="http://192.168.1.10:7912">
+    <div class="foot wide">Leer lassen, wenn kein Spoolman genutzt wird. Bisher nur IP-Adresse, ohne HTTPS.</div>
+  </div>
+  <div class="buttons"><button id="s_save" type="button">Speichern</button></div>
+  <div class="foot" id="s_note"></div>
+</details>
 <div class="foot" id="foot">Verbindung wird aufgebaut …</div>
 </main>
 <script type="module">import init from "./app.js"; init();</script>

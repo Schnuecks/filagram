@@ -272,6 +272,11 @@ pub fn update(f: impl FnOnce(&mut Status)) {
     critical_section::with(|cs| f(&mut STATUS.borrow_ref_mut(cs)));
 }
 
+/// The station's address, without copying the whole status.
+pub fn ip() -> Option<[u8; 4]> {
+    critical_section::with(|cs| STATUS.borrow_ref(cs).ip)
+}
+
 pub fn snapshot() -> Status {
     critical_section::with(|cs| STATUS.borrow_ref(cs).clone())
 }

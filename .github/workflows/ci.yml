@@ -93,6 +93,9 @@ jobs:
         run: |
           export PATH="/home/esp/.cargo/bin:$PATH"
           . /home/esp/export-esp.sh
+          # The build puts the commit into the version; git refuses a checkout owned by
+          # another user without this
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cargo build --locked --release
       # One file to flash at offset 0, including the bootloader and partition table. The
       # AtomS3 Lite carries an ESP32-S3FN8 with 8 MB of flash; the size goes into the
@@ -106,8 +109,25 @@ jobs:
           name: spoolstation-esp32s3
           path: spoolstation-esp32s3.bin
           retention-days: 14
+      # The install page with ESP Web Tools: the image in three parts, so an update through
+      # the browser leaves the nvs partition with the zero and the settings alone
+      - name: Create install page
+        working-directory: .
+        run: |
+          mkdir -p installer
+          cp install/index.html installer/
+          install/split.sh spoolstation-esp32s3.bin installer
+          # The version the firmware reports over Improv, as build.rs makes it
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' firmware/Cargo.toml | head -n 1)+$(git rev-parse --short=7 HEAD)"
+          sed "s/\"version\": \"[^\"]*\"/\"version\": \"$version\"/" install/manifest.json > installer/manifest.json
+          grep '"version"' installer/manifest.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spoolstation-installer
+          path: installer
+          retention-days: 14
       - if: always()
-        run: rm -f "$GITHUB_WORKSPACE/spoolstation-esp32s3.bin"
+        run: rm -rf "$GITHUB_WORKSPACE/spoolstation-esp32s3.bin" "$GITHUB_WORKSPACE/installer"
       # This job runs as root; hand the workspace back for the next checkout as the runner user
       - if: always()
         run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"

@@ -5,3 +5,8 @@
 .DS_Store
 # Exported print files
 /print
+
+# Built parts of the install page
+install/*.bin
+# Exported models
+hardware/*.stl

@@ -7,6 +7,7 @@
 //! WebAssembly and puts it next to the page in `firmware/web/`.
 
 mod form;
+mod settings;
 
 use std::cell::Cell;
 use std::fmt::Write as _;
@@ -44,6 +45,7 @@ pub fn start() {
     write_button().set_onclick(Some(write.as_ref().unchecked_ref()));
     write.forget();
     form::start();
+    settings::start();
     spawn_local(async {
         loop {
             if tick().await.is_err() {
@@ -173,6 +175,7 @@ async fn tick() -> Result<(), JsValue> {
     let busy = WRITE_FROM.get().is_some() || MEASURE_FOR.get().is_some();
     write_button().set_disabled(busy || form::busy() || (WRITABLE.get().is_none() && !SPOOLMAN_READY.get()));
     form::tick(&s, busy);
+    settings::tick(&s);
 
     let ready = get(&s, "nfc_ready").as_bool() == Some(true);
     let minutes = (num(&s, "uptime_s").unwrap_or(0.0) / 60.0).floor();
