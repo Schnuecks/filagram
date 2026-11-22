@@ -35,6 +35,7 @@ mod json;
 mod net;
 mod spoolman;
 mod state;
+mod tagdata;
 
 use alloc::string::String;
 use core::cell::RefCell;
@@ -333,7 +334,7 @@ fn main() -> ! {
                 Ok(remaining) => ("written", Some(remaining)),
                 Err(reason) => (reason, None),
             };
-            line!("NFC: write tag from Spoolman: {}", result);
+            line!("NFC: write whole tag: {}", result);
             if result == "written" {
                 // Read like a newly laid tag, so page and Spoolman see the new data
                 tag_uid = None;
@@ -563,7 +564,7 @@ fn write_blocks(
     Ok(())
 }
 
-/// Writes the whole tag anew from the fields of a Spoolman spool; returns the filament the
+/// Writes the whole tag anew from the fields of the form; returns the filament the
 /// tag holds now.
 fn program_tag(nfc: &mut Nfc<'_, '_>, uid: Option<&Uid>, program: &ProgramRequest) -> Result<f32, &'static str> {
     if uid != Some(&program.uid) || nfc.inventory().ok().flatten().as_ref() != Some(&program.uid) {
@@ -589,7 +590,7 @@ fn program_tag(nfc: &mut Nfc<'_, '_>, uid: Option<&Uid>, program: &ProgramReques
     })?;
     write_blocks(nfc, uid, &info, &original[..size], &memory, 0..size)?;
     let remaining = Tag::from_nfcv(&memory).ok().and_then(|t| t.remaining_weight()).map(|r| r as f32);
-    line!("OPT: tag written from Spoolman spool #{}", program.spool_id);
+    line!("OPT: tag written anew");
     Ok(remaining.unwrap_or(0.0))
 }
 

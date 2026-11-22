@@ -7,6 +7,7 @@
 //! With a Spoolman address, the task in `spoolman.rs` reports to Spoolman as well.
 
 use alloc::string::String;
+use alloc::vec;
 use core::fmt::Write as _;
 
 use embassy_executor::Spawner;
@@ -21,6 +22,7 @@ use esp_radio::wifi::{AuthenticationMethodConfig, Config, ControllerConfig, Inte
 use static_cell::StaticCell;
 
 use crate::state::{self, Status};
+use crate::tagdata::TagData;
 
 const HOSTNAME: &str = "spoolstation";
 const HTTP_PORT: u16 = 80;
@@ -28,6 +30,8 @@ const RECONNECT_MS: u64 = 5000;
 /// Sockets listening at once; with a single one, a request arriving while it closes the last
 /// connection waits a full second for the client to retry.
 const HTTP_SOCKETS: usize = 3;
+/// Request head and body; the tag form posts a few hundred bytes.
+const REQUEST_MAX: usize = 2048;
 
 macro_rules! line {
     ($($arg:tt)*) => {{
@@ -135,17 +139,22 @@ async fn http_task(stack: Stack<'static>) {
         if socket.accept(HTTP_PORT).await.is_err() {
             continue;
         }
-        let mut request = [0u8; 512];
+        // On the heap, like the Spoolman buffers, to keep the task's future small
+        let mut request = vec![0u8; REQUEST_MAX];
         let mut len = 0;
         while len < request.len() {
             match socket.read(&mut request[len..]).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => len += n,
             }
-            if request[..len].windows(4).any(|w| w == b"\r\n\r\n") {
+            if let Some(end) = request[..len].windows(4).position(|w| w == b"\r\n\r\n")
+                && len >= end + 4 + content_length(&request[..end])
+            {
                 break;
             }
         }
+        let body_start = request[..len].windows(4).position(|w| w == b"\r\n\r\n").map_or(len, |p| p + 4);
+        let body_text = crate::json::text(&request[body_start..len]);
         let (status, content_type, body) = match request_line(&request[..len]) {
             Some(("GET", "/")) => ("200 OK", "text/html; charset=utf-8", Body::Static(PAGE)),
             Some(("GET", "/app.js")) => ("200 OK", "text/javascript; charset=utf-8", Body::Static(PAGE_JS)),
@@ -161,8 +170,12 @@ async fn http_task(stack: Stack<'static>) {
                 state::request_write();
                 ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
             }
-            Some(("POST", "/api/program")) => {
-                state::request_program();
+            Some(("POST", "/api/tag")) => {
+                state::request_tag_write(&TagData::from_json(body_text));
+                ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
+            }
+            Some(("POST", "/api/spoolman/fill")) => {
+                state::request_fill();
                 ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
             }
             Some(_) => ("404 Not Found", "text/plain", Body::Static(b"not found\n")),
@@ -239,6 +252,24 @@ fn status_json(s: &Status) -> String {
         }
         None => j.push_str(",\"last_program\":null"),
     }
+    match &s.spoolman_fill {
+        Some(f) => {
+            let _ = write!(j, ",\"spoolman_fill\":{{\"seq\":{},\"result\":\"{}\",", f.seq, f.result);
+            match f.spool_id {
+                Some(id) => {
+                    let _ = write!(j, "\"spool_id\":{},", id);
+                }
+                None => j.push_str("\"spool_id\":null,"),
+            }
+            j.push_str("\"data\":");
+            match &f.data {
+                Some(d) => tag_data_json(&mut j, d),
+                None => j.push_str("null"),
+            }
+            j.push('}');
+        }
+        None => j.push_str(",\"spoolman_fill\":null"),
+    }
     let sm = &s.spoolman;
     let _ = write!(j, ",\"spoolman\":{{\"configured\":{},\"lookup\":\"{}\",", sm.configured, sm.lookup.as_str());
     match sm.lookup {
@@ -297,6 +328,48 @@ fn status_json(s: &Status) -> String {
     }
     j.push('}');
     j
+}
+
+/// The form data, with the member names `TagData::from_json` reads.
+fn tag_data_json(j: &mut String, d: &TagData) {
+    j.push('{');
+    field_str(j, "brand", d.brand.as_deref());
+    j.push(',');
+    field_str(j, "material_name", d.material_name.as_deref());
+    j.push(',');
+    field_str(j, "material_type", d.material_type.as_deref());
+    j.push(',');
+    field_str(j, "color", d.color.as_deref());
+    for (name, v) in [
+        ("full_g", d.full_g),
+        ("empty_g", d.empty_g),
+        ("consumed_g", d.consumed_g),
+        ("density", d.density),
+        ("diameter_mm", d.diameter_mm),
+        ("print_temp", d.print_temp),
+        ("bed_temp", d.bed_temp),
+    ] {
+        match v {
+            Some(v) if v.is_finite() => {
+                let _ = write!(j, ",\"{}\":{}", name, v);
+            }
+            _ => {
+                let _ = write!(j, ",\"{}\":null", name);
+            }
+        }
+    }
+    j.push('}');
+}
+
+/// `Content-Length` of a request head, 0 without one.
+fn content_length(head: &[u8]) -> usize {
+    crate::json::text(head)
+        .split("\r\n")
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.trim().eq_ignore_ascii_case("content-length").then(|| value.trim().parse().ok())?
+        })
+        .unwrap_or(0)
 }
 
 fn field_f32(j: &mut String, name: &str, v: Option<f32>) {

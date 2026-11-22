@@ -7,6 +7,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use critical_section::Mutex;
 
+use crate::tagdata::TagData;
+
 /// Weights in grams.
 #[derive(Clone, Default)]
 pub struct Status {
@@ -27,8 +29,10 @@ pub struct Status {
     pub last_tare: Option<(u32, bool)>,
     /// Last attempt to write the weight to the tag.
     pub last_write: Option<WriteResult>,
-    /// Last attempt to write the whole tag from the Spoolman spool.
+    /// Last attempt to write the whole tag from the form.
     pub last_program: Option<WriteResult>,
+    /// Last request for the form data from Spoolman.
+    pub spoolman_fill: Option<FillResult>,
     pub spoolman: SpoolmanStatus,
 }
 
@@ -83,14 +87,22 @@ pub struct MeasureRequest {
     pub gross: f32,
 }
 
-/// The tag on the scale written anew from the Spoolman spool it is linked to; the
-/// network core fetches the spool, the scale loop writes the tag.
+/// The tag on the scale written anew from the form on the web page; the scale loop writes it.
 pub struct ProgramRequest {
     pub seq: u32,
     pub uid: [u8; 8],
-    pub spool_id: u32,
     pub main: Vec<openprinttag::Field>,
     pub aux: Vec<openprinttag::Field>,
+}
+
+/// The Spoolman spool of the tag on the scale, as data for the form.
+#[derive(Clone)]
+pub struct FillResult {
+    pub seq: u32,
+    /// `filled`, `pending`, or why there is nothing.
+    pub result: &'static str,
+    pub spool_id: Option<u32>,
+    pub data: Option<TagData>,
 }
 
 /// Outcome of writing the remaining filament to the tag.
@@ -162,6 +174,7 @@ pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
     last_tare: None,
     last_write: None,
     last_program: None,
+    spoolman_fill: None,
     spoolman: SpoolmanStatus { configured: false, tag: None, lookup: Lookup::None, last_measure: None },
 }));
 
@@ -186,32 +199,49 @@ pub fn take_measure_request() -> Option<MeasureRequest> {
     critical_section::with(|cs| MEASURE_REQUEST.borrow_ref_mut(cs).take())
 }
 
-/// Number of the last request from the web page to write the tag from Spoolman.
+/// Number of the last request from the web page to write the tag.
 static PROGRAM_SEQ: AtomicU32 = AtomicU32::new(0);
-/// Set by the web page, taken by the Spoolman task.
-static PROGRAM_ASKED: Mutex<RefCell<Option<u32>>> = Mutex::new(RefCell::new(None));
-/// Set by the Spoolman task, taken by the scale loop.
+/// Set by the web server, taken by the scale loop.
 static PROGRAM_REQUEST: Mutex<RefCell<Option<ProgramRequest>>> = Mutex::new(RefCell::new(None));
 
-/// Asks for the tag to be written from Spoolman; the result shows as pending until done.
-pub fn request_program() {
+/// Asks for the tag on the scale to be written with `data`; the result shows as pending
+/// until the scale loop is done.
+pub fn request_tag_write(data: &TagData) {
     let seq = PROGRAM_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    let (main, aux) = data.fields();
     critical_section::with(|cs| {
-        *PROGRAM_ASKED.borrow_ref_mut(cs) = Some(seq);
-        STATUS.borrow_ref_mut(cs).last_program = Some(WriteResult { seq, result: "pending", remaining: None });
+        let mut status = STATUS.borrow_ref_mut(cs);
+        let result = match status.tag_uid {
+            Some(uid) => {
+                *PROGRAM_REQUEST.borrow_ref_mut(cs) = Some(ProgramRequest { seq, uid, main, aux });
+                "pending"
+            }
+            None => "no_tag",
+        };
+        status.last_program = Some(WriteResult { seq, result, remaining: None });
     });
-}
-
-pub fn take_program_ask() -> Option<u32> {
-    critical_section::with(|cs| PROGRAM_ASKED.borrow_ref_mut(cs).take())
-}
-
-pub fn hand_program(program: ProgramRequest) {
-    critical_section::with(|cs| *PROGRAM_REQUEST.borrow_ref_mut(cs) = Some(program));
 }
 
 pub fn take_program_request() -> Option<ProgramRequest> {
     critical_section::with(|cs| PROGRAM_REQUEST.borrow_ref_mut(cs).take())
+}
+
+static FILL_SEQ: AtomicU32 = AtomicU32::new(0);
+/// Set by the web server, taken by the Spoolman task.
+static FILL_ASKED: Mutex<RefCell<Option<u32>>> = Mutex::new(RefCell::new(None));
+
+/// Asks the Spoolman task for the spool of the tag on the scale.
+pub fn request_fill() {
+    let seq = FILL_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    critical_section::with(|cs| {
+        *FILL_ASKED.borrow_ref_mut(cs) = Some(seq);
+        STATUS.borrow_ref_mut(cs).spoolman_fill =
+            Some(FillResult { seq, result: "pending", spool_id: None, data: None });
+    });
+}
+
+pub fn take_fill_ask() -> Option<u32> {
+    critical_section::with(|cs| FILL_ASKED.borrow_ref_mut(cs).take())
 }
 
 /// Set by the web page, taken by the scale loop.

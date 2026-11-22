@@ -27,6 +27,19 @@ td:first-child { color: var(--muted); width: 45%; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
 button { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
+details.card > summary { cursor: pointer; list-style: none; margin-bottom: 0; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary::after { content: " ▸"; }
+details.card[open] > summary::after { content: " ▾"; }
+details.card[open] > summary { margin-bottom: 8px; }
+.form { display: grid; grid-template-columns: 45% 1fr; gap: 8px 12px; align-items: center; }
+.form label { color: var(--muted); font-size: 14px; }
+.form input, .form select { font: inherit; font-size: 15px; width: 100%; min-width: 0; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.form input[type=color] { padding: 2px; height: 34px; }
+.form .with { display: flex; gap: 6px; }
+.form .with button { flex: none; }
+.form .wide { grid-column: 1 / -1; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -49,8 +62,27 @@ button:disabled { opacity: .5; cursor: default; }
 <div class="card">
   <div class="label">Spule</div>
   <table id="spool"><tr><td>Tag</td><td>–</td></tr></table>
-  <div class="row" id="programrow" hidden><div class="foot" id="programnote"></div><button id="program" disabled>Tag aus Spoolman beschreiben</button></div>
 </div>
+<details class="card" id="tagcard">
+  <summary class="label" id="tagsummary">Tag beschreiben</summary>
+  <div class="form">
+    <label for="f_brand">Hersteller</label><input id="f_brand" autocomplete="off">
+    <label for="f_name">Material</label><input id="f_name" autocomplete="off" placeholder="z. B. PLA+ Light Brown">
+    <label for="f_type">Typ</label><select id="f_type"></select>
+    <label for="f_color">Farbe</label><input id="f_color" type="color" value="#808080">
+    <label for="f_full">Füllgewicht (g)</label><input id="f_full" type="number" min="0" step="1" inputmode="numeric" placeholder="1000">
+    <label for="f_empty">Leerspule (g)</label><div class="with"><input id="f_empty" type="number" min="0" step="1" inputmode="numeric"><button id="f_weigh" type="button">Wiegen</button></div>
+    <div class="foot wide with" style="justify-content:space-between;align-items:center"><span id="f_suggest"></span><button id="f_usesuggest" type="button" hidden>Übernehmen</button></div>
+    <label for="f_rest">Filament übrig (g)</label><div class="with"><input id="f_rest" type="number" min="0" step="1" inputmode="numeric" placeholder="voll"><button id="f_fromscale" type="button">Von der Waage</button></div>
+    <label for="f_print">Drucktemperatur (°C)</label><input id="f_print" type="number" min="0" step="1" inputmode="numeric">
+    <label for="f_bed">Betttemperatur (°C)</label><input id="f_bed" type="number" min="0" step="1" inputmode="numeric">
+    <label for="f_density">Dichte (g/cm³)</label><input id="f_density" type="number" min="0" step="0.01" inputmode="decimal">
+    <label for="f_diameter">Durchmesser (mm)</label><input id="f_diameter" type="number" min="0" step="0.01" inputmode="decimal" value="1.75">
+  </div>
+  <div class="buttons"><button id="f_fromtag" type="button">Vom Tag übernehmen</button><button id="f_fromspoolman" type="button" hidden>Aus Spoolman übernehmen</button><button id="f_write" type="button" disabled>Auf Tag schreiben</button></div>
+  <div class="foot" id="f_tagnote"></div>
+  <div class="foot" id="formnote"></div>
+</details>
 <div class="foot" id="foot">Verbindung wird aufgebaut …</div>
 </main>
 <script type="module">import init from "./app.js"; init();</script>

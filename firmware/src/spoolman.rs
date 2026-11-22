@@ -15,18 +15,16 @@
 
 use alloc::string::String;
 use alloc::vec;
-use alloc::vec::Vec;
 use core::fmt::Write as _;
 
+use crate::json;
+use crate::state::{self, FillResult, Lookup, MeasureRequest, ScanRequest, WriteResult};
+use crate::tagdata::{self, TagData};
 use embassy_net::tcp::TcpSocket;
 use embassy_net::{IpAddress, IpEndpoint, Ipv4Address, Stack};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_io_async::Write as _;
 use esp_println::print;
-use openprinttag::{AUX_FIELDS, Field, FieldValue, MAIN_FIELDS};
-
-use crate::json;
-use crate::state::{self, Lookup, MeasureRequest, ProgramRequest, ScanRequest, WriteResult};
 
 /// How often the task looks for work from the scale loop.
 const POLL_MS: u64 = 250;
@@ -117,23 +115,24 @@ pub async fn task(stack: Stack<'static>, server: IpEndpoint) {
                 s.spoolman.last_measure = Some(WriteResult { seq: measure.seq, result, remaining });
             });
         }
-        if let Some(seq) = state::take_program_ask() {
+        if let Some(seq) = state::take_fill_ask() {
             let tag = state::snapshot().spoolman.tag;
-            let program = match tag {
+            let fill = match tag {
                 None => Err("no_tag"),
                 Some(_) if !online(stack).await => Err("offline"),
-                Some(uid) => fetch_program(stack, server, seq, uid).await,
+                Some(uid) => fetch_spool(stack, server, uid).await,
             };
-            match program {
-                Ok(program) => {
-                    line!("SPOOLMAN: spool #{} fetched, {} fields for the tag", program.spool_id, program.main.len());
-                    state::hand_program(program);
+            let fill = match fill {
+                Ok((id, data)) => {
+                    line!("SPOOLMAN: spool #{} fetched for the form", id);
+                    FillResult { seq, result: "filled", spool_id: Some(id), data: Some(data) }
                 }
                 Err(result) => {
-                    line!("SPOOLMAN: tag not written from Spoolman: {}", result);
-                    state::update(|s| s.last_program = Some(WriteResult { seq, result, remaining: None }));
+                    line!("SPOOLMAN: no spool for the form: {}", result);
+                    FillResult { seq, result, spool_id: None, data: None }
                 }
-            }
+            };
+            state::update(|s| s.spoolman_fill = Some(fill));
         }
     }
 }
@@ -199,13 +198,8 @@ async fn send_measure(
     }
 }
 
-/// Fetches the spool the tag is linked to and turns it into fields for the tag.
-async fn fetch_program(
-    stack: Stack<'static>,
-    server: IpEndpoint,
-    seq: u32,
-    uid: [u8; 8],
-) -> Result<ProgramRequest, &'static str> {
+/// The spool the tag is linked to, as data for the form.
+async fn fetch_spool(stack: Stack<'static>, server: IpEndpoint, uid: [u8; 8]) -> Result<(u32, TagData), &'static str> {
     let mut answer = vec![0u8; SPOOL_ANSWER_MAX];
     let (spool_id, len) = spool_by_tag(stack, server, &uid, &mut answer).await?.ok_or("not_linked")?;
     state::update(|s| {
@@ -214,8 +208,7 @@ async fn fetch_program(
         }
     });
     let spool = json::text(&answer[..len]).trim_start().strip_prefix('[').ok_or("no_spool_data")?;
-    let (main, aux) = tag_fields(spool).ok_or("no_spool_data")?;
-    Ok(ProgramRequest { seq, uid, spool_id, main, aux })
+    Ok((spool_id, spool_data(spool).ok_or("no_spool_data")?))
 }
 
 /// The spool a tag is linked to, from `GET /api/v1/spool?tag=`: its id and the length of
@@ -247,111 +240,39 @@ async fn spool_by_tag(
     Ok(Some((id as u32, len)))
 }
 
-/// OpenPrintTag fields for a Spoolman spool: what the filament and its vendor say, the
-/// spool's own weights over the filament's, and the used weight as consumed weight.
-pub fn tag_fields(spool: &str) -> Option<(Vec<Field>, Vec<Field>)> {
+/// What a Spoolman spool says for the tag: filament and vendor, the spool's own weights
+/// over the filament's, and the used weight as consumed weight.
+pub fn spool_data(spool: &str) -> Option<TagData> {
     let filament = json::member(spool, "filament")?;
     let vendor = json::member(filament, "vendor").filter(|v| v.starts_with('{'));
     let positive = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0);
-
-    let mut main = Vec::new();
-    let mut add = |name: &str, value: FieldValue| {
-        let value = match value {
-            FieldValue::String(s) if s.trim().is_empty() => return,
-            FieldValue::String(s) => {
-                let max = MAIN_FIELDS.iter().find(|d| d.name == name).and_then(|d| d.max_length);
-                FieldValue::String(cut(s.trim(), max.map_or(usize::MAX, |m| m as usize)).into())
-            }
-            v => v,
-        };
-        if let Some(field) = Field::new(MAIN_FIELDS, name, value) {
-            main.push(field);
-        }
-    };
-    let def = |name: &str| MAIN_FIELDS.iter().find(|d| d.name == name);
-
-    if let Some(fff) = def("material_class").and_then(|d| d.item("FFF")) {
-        add("material_class", FieldValue::Enum(fff));
-    }
-    if let Some(material) = json::string(filament, "material") {
-        if let Some(t) = def("material_type").and_then(|d| material_type(d, &material)) {
-            add("material_type", FieldValue::Enum(t));
-        }
-    }
-    if let Some(brand) = vendor.and_then(|v| json::string(v, "name")) {
-        add("brand_name", FieldValue::String(brand));
-    }
-    if let Some(name) = json::string(filament, "name") {
-        add("material_name", FieldValue::String(name));
-    }
-    if let Some(color) = json::string(filament, "color_hex").and_then(|c| rgba(&c)) {
-        add("primary_color", FieldValue::ColorRgba(color));
-    }
-    let nominal = positive(json::number(filament, "weight"));
-    if let Some(w) = nominal {
-        add("nominal_netto_full_weight", FieldValue::Number(w));
-    }
-    if let Some(w) = positive(json::number(spool, "initial_weight")).or(nominal) {
-        add("actual_netto_full_weight", FieldValue::Number(w));
-    }
-    let empty = json::number(spool, "spool_weight").or_else(|| json::number(filament, "spool_weight"));
-    if let Some(w) = empty.filter(|w| w.is_finite() && *w >= 0.0) {
-        add("empty_container_weight", FieldValue::Number(w));
-    }
-    if let Some(d) = positive(json::number(filament, "density")) {
-        add("density", FieldValue::Number(d));
-    }
-    if let Some(d) = positive(json::number(filament, "diameter")) {
-        add("filament_diameter", FieldValue::Number(d));
-    }
-    // Spoolman keeps one temperature each; the tag gets it as the lower and upper end
-    if let Some(t) = positive(json::number(filament, "settings_extruder_temp")) {
-        add("min_print_temperature", FieldValue::Int(t as i64));
-        add("max_print_temperature", FieldValue::Int(t as i64));
-    }
-    if let Some(t) = positive(json::number(filament, "settings_bed_temp")) {
-        add("min_bed_temperature", FieldValue::Int(t as i64));
-        add("max_bed_temperature", FieldValue::Int(t as i64));
-    }
-
-    let mut aux = Vec::new();
-    if let Some(used) = positive(json::number(spool, "used_weight")) {
-        // Whole grams, as the scale writes them
-        let used = (used + 0.5) as u64 as f64;
-        aux.extend(Field::new(AUX_FIELDS, "consumed_weight", FieldValue::Number(used)));
-    }
-    Some((main, aux))
-}
-
-/// The material type for Spoolman's free text: `PLA`, then `PLA+` or `PLA Matte` as `PLA`.
-fn material_type(def: &openprinttag::FieldDef, material: &str) -> Option<openprinttag::EnumValue> {
-    let material = material.trim();
-    def.item(material)
-        .or_else(|| def.item(material.trim_end_matches(|c: char| !c.is_ascii_alphanumeric())))
-        .or_else(|| def.item(material.split([' ', '-', '+', '/', '(']).next()?))
-}
-
-/// `RRGGBB` or `RRGGBBAA`, with or without `#`; opaque without alpha.
-fn rgba(hex: &str) -> Option<Vec<u8>> {
-    let hex = hex.trim().trim_start_matches('#');
-    if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
-        return None;
-    }
-    let mut out: Vec<u8> =
-        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok()).collect::<Option<_>>()?;
-    if out.len() == 3 {
-        out.push(0xff);
-    }
-    Some(out)
-}
-
-/// At most `max` bytes, cut at a character boundary.
-fn cut(s: &str, max: usize) -> &str {
-    let mut end = s.len().min(max);
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+    let material = json::string(filament, "material");
+    Some(TagData {
+        brand: vendor.and_then(|v| json::string(v, "name")),
+        material_name: json::string(filament, "name"),
+        // As the type the tag knows, so the form can show it
+        material_type: material
+            .as_deref()
+            .and_then(tagdata::material_type)
+            .and_then(|t| t.name)
+            .map(String::from)
+            .or(material),
+        color: json::string(filament, "color_hex").map(|c| {
+            let c = c.trim_start_matches('#');
+            let mut out = String::from("#");
+            out.push_str(&c.to_ascii_lowercase());
+            out
+        }),
+        full_g: positive(json::number(spool, "initial_weight")).or(positive(json::number(filament, "weight"))),
+        empty_g: json::number(spool, "spool_weight")
+            .or_else(|| json::number(filament, "spool_weight"))
+            .filter(|w| w.is_finite() && *w >= 0.0),
+        consumed_g: json::number(spool, "used_weight").filter(|w| w.is_finite() && *w >= 0.0),
+        density: positive(json::number(filament, "density")),
+        diameter_mm: positive(json::number(filament, "diameter")),
+        print_temp: positive(json::number(filament, "settings_extruder_temp")),
+        bed_temp: positive(json::number(filament, "settings_bed_temp")),
+    })
 }
 
 async fn lookup(stack: Stack<'static>, server: IpEndpoint, uid: &[u8; 8], body: &str) -> Lookup {

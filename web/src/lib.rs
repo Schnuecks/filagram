@@ -1,11 +1,12 @@
 //! Live page of the station: polls `/api/status` once a second and shows weight, spool and
 //! filament; "Nullpunkt setzen" posts to `/api/tare`, "Gewicht speichern" to `/api/write`,
-//! which writes the tag and, with Spoolman set up, sends the weight there too. "Tag aus
-//! Spoolman beschreiben" posts to `/api/program`, which writes the whole tag from the spool
-//! it is linked to.
+//! which writes the tag and, with Spoolman set up, sends the weight there too. The form
+//! "Tag beschreiben" (module `form`) writes a whole tag through `/api/tag`.
 //!
 //! The markup and styles are in `index.html`; `cargo xtask web` builds this crate for
 //! WebAssembly and puts it next to the page in `firmware/web/`.
+
+mod form;
 
 use std::cell::Cell;
 use std::fmt::Write as _;
@@ -32,10 +33,6 @@ thread_local! {
     static SPOOLMAN_READY: Cell<bool> = const { Cell::new(false) };
     /// Number of the write whose Spoolman result is still to come.
     static MEASURE_FOR: Cell<Option<f64>> = const { Cell::new(None) };
-    /// Number of the last tag write from Spoolman before the request; a higher one answers it.
-    static PROGRAM_FROM: Cell<Option<f64>> = const { Cell::new(None) };
-    /// Spoolman spool the tag on the scale is linked to.
-    static LINKED: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
 #[wasm_bindgen(start)]
@@ -46,9 +43,7 @@ pub fn start() {
     let write = Closure::<dyn FnMut()>::new(|| spawn_local(write()));
     write_button().set_onclick(Some(write.as_ref().unchecked_ref()));
     write.forget();
-    let program = Closure::<dyn FnMut()>::new(|| spawn_local(program()));
-    program_button().set_onclick(Some(program.as_ref().unchecked_ref()));
-    program.forget();
+    form::start();
     spawn_local(async {
         loop {
             if tick().await.is_err() {
@@ -175,27 +170,9 @@ async fn tick() -> Result<(), JsValue> {
             MEASURE_FOR.set(None);
         }
     }
-    let linked = match text(&sm, "lookup").as_deref() {
-        Some("linked") if tag.is_some() => num(&sm, "spool_id"),
-        _ => None,
-    };
-    LINKED.set(linked);
-    el("programrow").set_hidden(!configured || tag.is_none());
-    let last = get(&s, "last_program");
-    if let Some(from) = PROGRAM_FROM.get()
-        && let Some(seq) = num(&last, "seq")
-        && seq > from
-    {
-        let result = text(&last, "result");
-        set_text("programnote", &program_note(result.as_deref(), num(&last, "remaining_g")));
-        if result.as_deref() != Some("pending") {
-            PROGRAM_FROM.set(None);
-        }
-    }
-    let programming = PROGRAM_FROM.get().is_some();
-    let busy = WRITE_FROM.get().is_some() || MEASURE_FOR.get().is_some() || programming;
-    write_button().set_disabled(busy || (WRITABLE.get().is_none() && !SPOOLMAN_READY.get()));
-    program_button().set_disabled(busy || linked.is_none());
+    let busy = WRITE_FROM.get().is_some() || MEASURE_FOR.get().is_some();
+    write_button().set_disabled(busy || form::busy() || (WRITABLE.get().is_none() && !SPOOLMAN_READY.get()));
+    form::tick(&s, busy);
 
     let ready = get(&s, "nfc_ready").as_bool() == Some(true);
     let minutes = (num(&s, "uptime_s").unwrap_or(0.0) / 60.0).floor();
@@ -245,49 +222,6 @@ async fn write() {
     if request.await.is_err() {
         set_text("writenote", "Keine Verbindung zur Station.");
         WRITE_FROM.set(None);
-    }
-}
-
-async fn program() {
-    let Some(id) = LINKED.get() else { return };
-    let question = format!(
-        "Den Tag mit den Daten von Spule #{id} aus Spoolman neu beschreiben? Was bisher auf dem Tag steht, wird überschrieben."
-    );
-    let window = web_sys::window().unwrap();
-    if !window.confirm_with_message(&question).unwrap_or(false) {
-        return;
-    }
-    program_button().set_disabled(true);
-    set_text("programnote", "Wird geschrieben … Spule nicht bewegen.");
-    let request = async {
-        let s = fetch_json("/api/status", "GET").await?;
-        PROGRAM_FROM.set(Some(num(&get(&s, "last_program"), "seq").unwrap_or(0.0)));
-        fetch_json("/api/program", "POST").await
-    };
-    if request.await.is_err() {
-        set_text("programnote", "Keine Verbindung zur Station.");
-        PROGRAM_FROM.set(None);
-    }
-}
-
-/// What the station answered to writing the tag from Spoolman, in words.
-fn program_note(result: Option<&str>, remaining: Option<f64>) -> String {
-    match result {
-        Some("written") => format!("Tag aus Spoolman beschrieben: {} g übrig.", grams(remaining)),
-        Some("pending") => "Wird geschrieben … Spule nicht bewegen.".into(),
-        Some("no_tag" | "tag_gone") => "Kein Tag auf der Waage.".into(),
-        Some("not_linked") => "Tag mit keiner Spule in Spoolman verknüpft.".into(),
-        Some("offline") => "Station ohne Netz.".into(),
-        Some("unreachable") => "Spoolman nicht erreichbar.".into(),
-        Some("http_error") => "Spoolman hat die Spule nicht geliefert.".into(),
-        Some("no_spool_data") => "Spoolman lieferte keine lesbaren Spulendaten.".into(),
-        Some("does_not_fit") => "Die Daten passen nicht auf den Tag.".into(),
-        Some("no_reader") => "NFC-Leser nicht verfügbar.".into(),
-        Some("read_failed") => "Tag konnte nicht gelesen werden.".into(),
-        Some("write_failed") => "Schreiben fehlgeschlagen, Spule ruhig liegen lassen und noch einmal.".into(),
-        Some("verify_failed") => "Prüfen nach dem Schreiben fehlgeschlagen, bitte noch einmal.".into(),
-        Some(other) => format!("Nicht geschrieben ({other})."),
-        None => String::new(),
     }
 }
 
@@ -360,7 +294,7 @@ fn round(x: f64) -> f64 {
     (x + 0.5).floor() + 0.0
 }
 
-fn grams(v: Option<f64>) -> String {
+pub(crate) fn grams(v: Option<f64>) -> String {
     match v {
         Some(v) => format!("{}", round(v)),
         None => "–".into(),
@@ -374,7 +308,7 @@ fn row(name: &str, value: Option<String>) -> String {
     }
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -391,11 +325,25 @@ fn esc(s: &str) -> String {
 }
 
 /// The first `n` characters.
-fn prefix(s: &str, n: usize) -> &str {
+pub(crate) fn prefix(s: &str, n: usize) -> &str {
     s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
 }
 
-async fn fetch_json(url: &str, method: &str) -> Result<JsValue, JsValue> {
+/// POST with a JSON body, answered with JSON.
+pub(crate) async fn post_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
+    let init = RequestInit::new();
+    init.set_method("POST");
+    init.set_cache(RequestCache::NoStore);
+    init.set_body(&JsValue::from_str(body));
+    let response: Response =
+        JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init(url, &init)).await?.dyn_into()?;
+    if !response.ok() {
+        return Err(JsValue::from_str("HTTP error"));
+    }
+    JsFuture::from(response.json()?).await
+}
+
+pub(crate) async fn fetch_json(url: &str, method: &str) -> Result<JsValue, JsValue> {
     let init = RequestInit::new();
     init.set_method(method);
     init.set_cache(RequestCache::NoStore);
@@ -414,19 +362,19 @@ async fn sleep(ms: i32) {
     let _ = JsFuture::from(promise).await;
 }
 
-fn get(v: &JsValue, key: &str) -> JsValue {
+pub(crate) fn get(v: &JsValue, key: &str) -> JsValue {
     if v.is_object() { Reflect::get(v, &JsValue::from_str(key)).unwrap_or(JsValue::NULL) } else { JsValue::NULL }
 }
 
-fn num(v: &JsValue, key: &str) -> Option<f64> {
+pub(crate) fn num(v: &JsValue, key: &str) -> Option<f64> {
     get(v, key).as_f64()
 }
 
-fn text(v: &JsValue, key: &str) -> Option<String> {
+pub(crate) fn text(v: &JsValue, key: &str) -> Option<String> {
     get(v, key).as_string()
 }
 
-fn el(id: &str) -> HtmlElement {
+pub(crate) fn el(id: &str) -> HtmlElement {
     web_sys::window().unwrap().document().unwrap().get_element_by_id(id).unwrap().unchecked_into()
 }
 
@@ -438,11 +386,7 @@ fn write_button() -> HtmlButtonElement {
     el("write").unchecked_into()
 }
 
-fn program_button() -> HtmlButtonElement {
-    el("program").unchecked_into()
-}
-
-fn set_text(id: &str, text: &str) {
+pub(crate) fn set_text(id: &str, text: &str) {
     el(id).set_text_content(Some(text));
 }
 
