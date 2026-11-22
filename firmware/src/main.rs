@@ -31,6 +31,7 @@
 extern crate alloc;
 
 mod empty_spools;
+mod json;
 mod net;
 mod spoolman;
 mod state;
@@ -59,7 +60,7 @@ use m5scales::{ADDRESS, MiniScales};
 use openprinttag::{FieldValue, Tag};
 use smart_leds_trait::{RGB8, SmartLedsWrite};
 use st25r3916::{St25r3916, Uid};
-use state::{ContainerSource, Lookup, MeasureRequest, ScanRequest, Spool, WriteResult};
+use state::{ContainerSource, Lookup, MeasureRequest, ProgramRequest, ScanRequest, Spool, WriteResult};
 use static_cell::{ConstStaticCell, StaticCell};
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -326,6 +327,19 @@ fn main() -> ! {
                 }
             });
         }
+        if let Some(program) = state::take_program_request() {
+            let result = if nfc_ready { program_tag(&mut nfc, tag_uid.as_ref(), &program) } else { Err("no_reader") };
+            let (result, remaining) = match result {
+                Ok(remaining) => ("written", Some(remaining)),
+                Err(reason) => (reason, None),
+            };
+            line!("NFC: write tag from Spoolman: {}", result);
+            if result == "written" {
+                // Read like a newly laid tag, so page and Spoolman see the new data
+                tag_uid = None;
+            }
+            state::update(|s| s.last_program = Some(WriteResult { seq: program.seq, result, remaining }));
+        }
         if atom_pressed {
             // Wait for release, so the hand is off the station while the zero is taken
             while button.is_low() {
@@ -503,14 +517,32 @@ fn write_weight(
         }
     })?;
 
+    write_blocks(nfc, uid, &info, &original[..size], &memory[..size], range)?;
+    let remaining = full - consumed;
+    line!("OPT: consumed weight {:.0} g written, {:.0} g left", consumed, remaining);
+    s.tag_remaining = Some(remaining);
+    Ok(remaining)
+}
+
+/// Writes the blocks of `range` that differ between `old` and `new`, then reads the tag back
+/// and compares it with `new`.
+fn write_blocks(
+    nfc: &mut Nfc<'_, '_>,
+    uid: &Uid,
+    info: &st25r3916::SystemInfo,
+    old: &[u8],
+    new: &[u8],
+    range: core::ops::Range<usize>,
+) -> Result<(), &'static str> {
+    let bs = usize::from(info.block_size);
     for block in range.start / bs..range.end.div_ceil(bs) {
         let at = block * bs..(block + 1) * bs;
-        if memory[at.clone()] == original[at.clone()] {
+        if new[at.clone()] == old[at.clone()] {
             continue;
         }
         let mut result = Ok(());
         for _ in 0..WRITE_TRIES {
-            result = nfc.write_block(uid, block as u8, &memory[at.clone()]);
+            result = nfc.write_block(uid, block as u8, &new[at.clone()]);
             if result.is_ok() {
                 break;
             }
@@ -520,18 +552,45 @@ fn write_weight(
             return Err("write_failed");
         }
     }
-
-    nfc.read_memory(uid, &info, &mut original).map_err(|e| {
+    let mut check = [0u8; TAG_MEMORY_MAX];
+    nfc.read_memory(uid, info, &mut check).map_err(|e| {
         line!("NFC: read back failed: {:?}", e);
         "verify_failed"
     })?;
-    if original[..size] != memory[..size] {
+    if check[..new.len()] != *new {
         return Err("verify_failed");
     }
-    let remaining = full - consumed;
-    line!("OPT: consumed weight {:.0} g written, {:.0} g left", consumed, remaining);
-    s.tag_remaining = Some(remaining);
-    Ok(remaining)
+    Ok(())
+}
+
+/// Writes the whole tag anew from the fields of a Spoolman spool; returns the filament the
+/// tag holds now.
+fn program_tag(nfc: &mut Nfc<'_, '_>, uid: Option<&Uid>, program: &ProgramRequest) -> Result<f32, &'static str> {
+    if uid != Some(&program.uid) || nfc.inventory().ok().flatten().as_ref() != Some(&program.uid) {
+        return Err("tag_gone");
+    }
+    let uid = &program.uid;
+    let info = nfc.system_info(uid).map_err(|e| {
+        line!("NFC: system information failed: {:?}", e);
+        "read_failed"
+    })?;
+    let size = info.memory_size();
+    if info.block_size == 0 || size > TAG_MEMORY_MAX || info.blocks > 256 {
+        return Err("read_failed");
+    }
+    let memory = openprinttag::encode_nfcv(size, &program.main, &program.aux).map_err(|e| {
+        line!("OPT: cannot build the tag: {}", e);
+        "does_not_fit"
+    })?;
+    let mut original = [0u8; TAG_MEMORY_MAX];
+    nfc.read_memory(uid, &info, &mut original).map_err(|e| {
+        line!("NFC: memory read failed: {:?}", e);
+        "read_failed"
+    })?;
+    write_blocks(nfc, uid, &info, &original[..size], &memory, 0..size)?;
+    let remaining = Tag::from_nfcv(&memory).ok().and_then(|t| t.remaining_weight()).map(|r| r as f32);
+    line!("OPT: tag written from Spoolman spool #{}", program.spool_id);
+    Ok(remaining.unwrap_or(0.0))
 }
 
 /// Nearest whole number for values from zero up; `f32::round` needs std.

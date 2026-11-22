@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use critical_section::Mutex;
 
@@ -27,6 +27,8 @@ pub struct Status {
     pub last_tare: Option<(u32, bool)>,
     /// Last attempt to write the weight to the tag.
     pub last_write: Option<WriteResult>,
+    /// Last attempt to write the whole tag from the Spoolman spool.
+    pub last_program: Option<WriteResult>,
     pub spoolman: SpoolmanStatus,
 }
 
@@ -79,6 +81,16 @@ pub struct MeasureRequest {
     pub seq: u32,
     pub uid: [u8; 8],
     pub gross: f32,
+}
+
+/// The tag on the scale written anew from the Spoolman spool it is linked to; the
+/// network core fetches the spool, the scale loop writes the tag.
+pub struct ProgramRequest {
+    pub seq: u32,
+    pub uid: [u8; 8],
+    pub spool_id: u32,
+    pub main: Vec<openprinttag::Field>,
+    pub aux: Vec<openprinttag::Field>,
 }
 
 /// Outcome of writing the remaining filament to the tag.
@@ -149,6 +161,7 @@ pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
     uptime_s: 0,
     last_tare: None,
     last_write: None,
+    last_program: None,
     spoolman: SpoolmanStatus { configured: false, tag: None, lookup: Lookup::None, last_measure: None },
 }));
 
@@ -171,6 +184,34 @@ pub fn request_measure(measure: MeasureRequest) {
 
 pub fn take_measure_request() -> Option<MeasureRequest> {
     critical_section::with(|cs| MEASURE_REQUEST.borrow_ref_mut(cs).take())
+}
+
+/// Number of the last request from the web page to write the tag from Spoolman.
+static PROGRAM_SEQ: AtomicU32 = AtomicU32::new(0);
+/// Set by the web page, taken by the Spoolman task.
+static PROGRAM_ASKED: Mutex<RefCell<Option<u32>>> = Mutex::new(RefCell::new(None));
+/// Set by the Spoolman task, taken by the scale loop.
+static PROGRAM_REQUEST: Mutex<RefCell<Option<ProgramRequest>>> = Mutex::new(RefCell::new(None));
+
+/// Asks for the tag to be written from Spoolman; the result shows as pending until done.
+pub fn request_program() {
+    let seq = PROGRAM_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    critical_section::with(|cs| {
+        *PROGRAM_ASKED.borrow_ref_mut(cs) = Some(seq);
+        STATUS.borrow_ref_mut(cs).last_program = Some(WriteResult { seq, result: "pending", remaining: None });
+    });
+}
+
+pub fn take_program_ask() -> Option<u32> {
+    critical_section::with(|cs| PROGRAM_ASKED.borrow_ref_mut(cs).take())
+}
+
+pub fn hand_program(program: ProgramRequest) {
+    critical_section::with(|cs| *PROGRAM_REQUEST.borrow_ref_mut(cs) = Some(program));
+}
+
+pub fn take_program_request() -> Option<ProgramRequest> {
+    critical_section::with(|cs| PROGRAM_REQUEST.borrow_ref_mut(cs).take())
 }
 
 /// Set by the web page, taken by the scale loop.

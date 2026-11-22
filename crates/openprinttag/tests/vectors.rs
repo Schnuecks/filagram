@@ -210,3 +210,62 @@ fn rejects_non_tags() {
     // Valid CC, terminator TLV right away
     assert_eq!(Tag::from_nfcv(&[0xe1, 0x40, 0x27, 0x01, 0xfe]), Err(openprinttag::Error::NoNdefTlv));
 }
+
+#[test]
+fn encodes_whole_tags() {
+    let dir = spec_tests().join("encode_decode");
+    let mut small = 0;
+    for n in 1..=5 {
+        let original = Tag::from_nfcv(&fs::read(dir.join(format!("{n:02}_data.bin"))).unwrap()).unwrap();
+        let aux = original.aux.as_ref().map(|a| a.fields.clone()).unwrap_or_default();
+        for size in [320, 512, 2048] {
+            let memory = match openprinttag::encode_nfcv(size, &original.main.fields, &aux) {
+                Ok(memory) => memory,
+                // Some vectors carry more data than a small tag holds
+                Err(openprinttag::Error::DoesNotFit) if size < 2048 => continue,
+                Err(e) => panic!("{n:02} at {size} bytes: {e}"),
+            };
+            assert_eq!(memory.len(), size);
+            small += usize::from(size == 320);
+            let tag = Tag::from_nfcv(&memory).unwrap_or_else(|e| panic!("{n:02} at {size} bytes: {e}"));
+            assert!(!tag.main.region.corrupt && tag.main.invalid.is_empty() && tag.main.unknown.is_empty());
+            assert_eq!(tag.main.fields.len(), original.main.fields.len(), "{n:02} at {size} bytes");
+            for (a, b) in tag.main.fields.iter().zip(&original.main.fields) {
+                assert_eq!(a.def.name, b.def.name);
+                match (&a.value, &b.value) {
+                    (FieldValue::Number(x), FieldValue::Number(y)) => assert!((x - y).abs() < 1e-4 * y.abs().max(1.0)),
+                    (FieldValue::ColorLab(x), FieldValue::ColorLab(y)) => {
+                        assert!(x.iter().zip(y).all(|(x, y)| (x - y).abs() < 1e-3))
+                    }
+                    (x, y) => assert_eq!(x, y, "{n:02} {}", a.def.name),
+                }
+            }
+            let new_aux = tag.aux.as_ref().unwrap();
+            assert_eq!(new_aux.region.size, openprinttag::AUX_REGION_SIZE);
+            assert_eq!(tag.remaining_weight(), original.remaining_weight());
+            // The aux section can still be written afterwards
+            let mut memory = memory;
+            openprinttag::set_consumed_weight(&mut memory, 100.0).unwrap();
+        }
+    }
+    // The station's tags have 320 bytes; the first vector is one of those
+    assert!(small >= 1, "no vector fits 320 bytes");
+}
+
+#[test]
+fn builds_fields_by_name() {
+    use openprinttag::{Field, MAIN_FIELDS};
+    let def = MAIN_FIELDS.iter().find(|d| d.name == "material_type").unwrap();
+    let pla = def.item("pla").unwrap();
+    let fields = [
+        Field::new(MAIN_FIELDS, "material_type", FieldValue::Enum(pla)).unwrap(),
+        Field::new(MAIN_FIELDS, "brand_name", FieldValue::String("eSun".into())).unwrap(),
+        Field::new(MAIN_FIELDS, "actual_netto_full_weight", FieldValue::Number(1000.0)).unwrap(),
+    ];
+    assert!(Field::new(MAIN_FIELDS, "no_such_field", FieldValue::Int(1)).is_none());
+    let memory = openprinttag::encode_nfcv(320, &fields, &[]).unwrap();
+    let tag = Tag::from_nfcv(&memory).unwrap();
+    assert_eq!(tag.main.get("brand_name").and_then(FieldValue::as_str), Some("eSun"));
+    assert_eq!(tag.remaining_weight(), Some(1000.0));
+    assert_eq!(tag.aux.unwrap().fields.len(), 0);
+}

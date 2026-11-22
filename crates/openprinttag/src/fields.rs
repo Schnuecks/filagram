@@ -141,6 +141,12 @@ impl FieldDef {
         })
     }
 
+    /// The enum item called `name`, ignoring case.
+    pub fn item(&self, name: &str) -> Option<EnumValue> {
+        let item = self.items.iter().find(|i| i.name.eq_ignore_ascii_case(name))?;
+        Some(EnumValue { key: item.key, name: Some(item.name) })
+    }
+
     fn enum_value(&self, value: &Value) -> Option<EnumValue> {
         // Unknown items stay usable as long as they are in the spec's 0..=65535 range
         let key = u32::try_from(value.as_i64()?).ok().filter(|k| *k <= 65535)?;

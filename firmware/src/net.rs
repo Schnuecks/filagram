@@ -161,6 +161,10 @@ async fn http_task(stack: Stack<'static>) {
                 state::request_write();
                 ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
             }
+            Some(("POST", "/api/program")) => {
+                state::request_program();
+                ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
+            }
             Some(_) => ("404 Not Found", "text/plain", Body::Static(b"not found\n")),
             None => ("400 Bad Request", "text/plain", Body::Static(b"bad request\n")),
         };
@@ -226,6 +230,14 @@ fn status_json(s: &Status) -> String {
             j.push('}');
         }
         None => j.push_str(",\"last_write\":null"),
+    }
+    match s.last_program {
+        Some(w) => {
+            let _ = write!(j, ",\"last_program\":{{\"seq\":{},\"result\":\"{}\",", w.seq, w.result);
+            field_f32(&mut j, "remaining_g", w.remaining);
+            j.push('}');
+        }
+        None => j.push_str(",\"last_program\":null"),
     }
     let sm = &s.spoolman;
     let _ = write!(j, ",\"spoolman\":{{\"configured\":{},\"lookup\":\"{}\",", sm.configured, sm.lookup.as_str());

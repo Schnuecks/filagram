@@ -6,23 +6,33 @@
 //! linked. A write from the web page sends the gross weight to
 //! `PUT /api/v1/spool/{id}/measure`; Spoolman takes its own empty spool weight off.
 //!
+//! "Tag aus Spoolman beschreiben" on the web page fetches the spool the tag is linked to
+//! from `GET /api/v1/spool/{id}` and turns it into OpenPrintTag fields, which the scale loop
+//! writes to the tag as a whole.
+//!
 //! The address comes from `spoolman=` in `wifi.conf`, an IP address with an optional port.
 //! The requests are HTTP/1.0, so no answer comes chunked.
 
 use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use embassy_net::tcp::TcpSocket;
 use embassy_net::{IpAddress, IpEndpoint, Ipv4Address, Stack};
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_io_async::Write as _;
 use esp_println::print;
+use openprinttag::{AUX_FIELDS, Field, FieldValue, MAIN_FIELDS};
 
-use crate::state::{self, Lookup, MeasureRequest, ScanRequest, WriteResult};
+use crate::json;
+use crate::state::{self, Lookup, MeasureRequest, ProgramRequest, ScanRequest, WriteResult};
 
 /// How often the task looks for work from the scale loop.
 const POLL_MS: u64 = 250;
 const TIMEOUT_S: u64 = 5;
+/// While the tag on the scale is not linked, Spoolman is asked this often whether it is now.
+const RECHECK_S: u64 = 5;
 /// A tag read right after start waits this long for the network.
 const NETWORK_WAIT_S: u64 = 30;
 /// Id the reader reports under; a Spoolman browser pairs with it.
@@ -30,6 +40,8 @@ const READER_ID: &str = "spoolstation";
 const READER_NAME: &str = "Spoolstation";
 /// Room for the start of an answer; the fields the station reads come early.
 const ANSWER_MAX: usize = 2048;
+/// A whole spool with its filament and vendor.
+const SPOOL_ANSWER_MAX: usize = 4096;
 
 macro_rules! line {
     ($($arg:tt)*) => {{
@@ -66,8 +78,28 @@ pub fn parse_address(url: &str) -> Option<IpEndpoint> {
 #[embassy_executor::task]
 pub async fn task(stack: Stack<'static>, server: IpEndpoint) {
     line!("SPOOLMAN: reporting to {}", server);
+    let mut last_check = Instant::now();
     loop {
         Timer::after(Duration::from_millis(POLL_MS)).await;
+        // A tag linked in Spoolman after it was laid on, without a scan that would pop up
+        // in a browser each time
+        if last_check.elapsed() >= Duration::from_secs(RECHECK_S) {
+            last_check = Instant::now();
+            let sm = state::snapshot().spoolman;
+            if let (Some(uid), Lookup::Unlinked) = (sm.tag, sm.lookup)
+                && stack.is_config_up()
+            {
+                let mut answer = vec![0u8; SPOOL_ANSWER_MAX];
+                if let Ok(Some((id, _))) = spool_by_tag(stack, server, &uid, &mut answer).await {
+                    line!("SPOOLMAN: tag {} now linked to spool #{}", Hex(&uid), id);
+                    state::update(|s| {
+                        if s.spoolman.tag == Some(uid) && s.spoolman.lookup == Lookup::Unlinked {
+                            s.spoolman.lookup = Lookup::Linked(id);
+                        }
+                    });
+                }
+            }
+        }
         if let Some(scan) = state::take_scan_request() {
             let lookup = if online(stack).await { scan_tag(stack, server, &scan).await } else { Lookup::Failed };
             line!("SPOOLMAN: tag {}: {}", Hex(&scan.uid), lookup.as_str());
@@ -84,6 +116,24 @@ pub async fn task(stack: Stack<'static>, server: IpEndpoint) {
             state::update(|s| {
                 s.spoolman.last_measure = Some(WriteResult { seq: measure.seq, result, remaining });
             });
+        }
+        if let Some(seq) = state::take_program_ask() {
+            let tag = state::snapshot().spoolman.tag;
+            let program = match tag {
+                None => Err("no_tag"),
+                Some(_) if !online(stack).await => Err("offline"),
+                Some(uid) => fetch_program(stack, server, seq, uid).await,
+            };
+            match program {
+                Ok(program) => {
+                    line!("SPOOLMAN: spool #{} fetched, {} fields for the tag", program.spool_id, program.main.len());
+                    state::hand_program(program);
+                }
+                Err(result) => {
+                    line!("SPOOLMAN: tag not written from Spoolman: {}", result);
+                    state::update(|s| s.last_program = Some(WriteResult { seq, result, remaining: None }));
+                }
+            }
         }
     }
 }
@@ -133,7 +183,7 @@ async fn send_measure(
     let _ = write!(path, "/api/v1/spool/{}/measure", id);
     let mut body = String::new();
     let _ = write!(body, r#"{{"weight":{:.1}}}"#, measure.gross);
-    let mut answer = [0u8; ANSWER_MAX];
+    let mut answer = vec![0u8; ANSWER_MAX];
     match request(stack, server, "PUT", &path, &body, &mut answer).await {
         Ok((200..=299, len)) => {
             ("measured", json_field(&answer[..len], "remaining_weight").and_then(|v| v.parse().ok()))
@@ -149,8 +199,163 @@ async fn send_measure(
     }
 }
 
+/// Fetches the spool the tag is linked to and turns it into fields for the tag.
+async fn fetch_program(
+    stack: Stack<'static>,
+    server: IpEndpoint,
+    seq: u32,
+    uid: [u8; 8],
+) -> Result<ProgramRequest, &'static str> {
+    let mut answer = vec![0u8; SPOOL_ANSWER_MAX];
+    let (spool_id, len) = spool_by_tag(stack, server, &uid, &mut answer).await?.ok_or("not_linked")?;
+    state::update(|s| {
+        if s.spoolman.tag == Some(uid) {
+            s.spoolman.lookup = Lookup::Linked(spool_id);
+        }
+    });
+    let spool = json::text(&answer[..len]).trim_start().strip_prefix('[').ok_or("no_spool_data")?;
+    let (main, aux) = tag_fields(spool).ok_or("no_spool_data")?;
+    Ok(ProgramRequest { seq, uid, spool_id, main, aux })
+}
+
+/// The spool a tag is linked to, from `GET /api/v1/spool?tag=`: its id and the length of
+/// the answer, a list with the spool first, in `answer`. `None` if the tag is not linked.
+async fn spool_by_tag(
+    stack: Stack<'static>,
+    server: IpEndpoint,
+    uid: &[u8; 8],
+    answer: &mut [u8],
+) -> Result<Option<(u32, usize)>, &'static str> {
+    let mut path = String::new();
+    let _ = write!(path, "/api/v1/spool?tag={}", Hex(uid));
+    let len = match request(stack, server, "GET", &path, "", answer).await {
+        Ok((200..=299, len)) => len,
+        Ok((status, _)) => {
+            line!("SPOOLMAN: spool for tag {} answered {}", Hex(uid), status);
+            return Err("http_error");
+        }
+        Err(e) => {
+            line!("SPOOLMAN: spool for tag {} failed: {}", Hex(uid), e);
+            return Err("unreachable");
+        }
+    };
+    let list = json::text(&answer[..len]).trim_start().strip_prefix('[').ok_or("no_spool_data")?;
+    if list.trim_start().starts_with(']') {
+        return Ok(None);
+    }
+    let id = json::number(list, "id").ok_or("no_spool_data")?;
+    Ok(Some((id as u32, len)))
+}
+
+/// OpenPrintTag fields for a Spoolman spool: what the filament and its vendor say, the
+/// spool's own weights over the filament's, and the used weight as consumed weight.
+pub fn tag_fields(spool: &str) -> Option<(Vec<Field>, Vec<Field>)> {
+    let filament = json::member(spool, "filament")?;
+    let vendor = json::member(filament, "vendor").filter(|v| v.starts_with('{'));
+    let positive = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0);
+
+    let mut main = Vec::new();
+    let mut add = |name: &str, value: FieldValue| {
+        let value = match value {
+            FieldValue::String(s) if s.trim().is_empty() => return,
+            FieldValue::String(s) => {
+                let max = MAIN_FIELDS.iter().find(|d| d.name == name).and_then(|d| d.max_length);
+                FieldValue::String(cut(s.trim(), max.map_or(usize::MAX, |m| m as usize)).into())
+            }
+            v => v,
+        };
+        if let Some(field) = Field::new(MAIN_FIELDS, name, value) {
+            main.push(field);
+        }
+    };
+    let def = |name: &str| MAIN_FIELDS.iter().find(|d| d.name == name);
+
+    if let Some(fff) = def("material_class").and_then(|d| d.item("FFF")) {
+        add("material_class", FieldValue::Enum(fff));
+    }
+    if let Some(material) = json::string(filament, "material") {
+        if let Some(t) = def("material_type").and_then(|d| material_type(d, &material)) {
+            add("material_type", FieldValue::Enum(t));
+        }
+    }
+    if let Some(brand) = vendor.and_then(|v| json::string(v, "name")) {
+        add("brand_name", FieldValue::String(brand));
+    }
+    if let Some(name) = json::string(filament, "name") {
+        add("material_name", FieldValue::String(name));
+    }
+    if let Some(color) = json::string(filament, "color_hex").and_then(|c| rgba(&c)) {
+        add("primary_color", FieldValue::ColorRgba(color));
+    }
+    let nominal = positive(json::number(filament, "weight"));
+    if let Some(w) = nominal {
+        add("nominal_netto_full_weight", FieldValue::Number(w));
+    }
+    if let Some(w) = positive(json::number(spool, "initial_weight")).or(nominal) {
+        add("actual_netto_full_weight", FieldValue::Number(w));
+    }
+    let empty = json::number(spool, "spool_weight").or_else(|| json::number(filament, "spool_weight"));
+    if let Some(w) = empty.filter(|w| w.is_finite() && *w >= 0.0) {
+        add("empty_container_weight", FieldValue::Number(w));
+    }
+    if let Some(d) = positive(json::number(filament, "density")) {
+        add("density", FieldValue::Number(d));
+    }
+    if let Some(d) = positive(json::number(filament, "diameter")) {
+        add("filament_diameter", FieldValue::Number(d));
+    }
+    // Spoolman keeps one temperature each; the tag gets it as the lower and upper end
+    if let Some(t) = positive(json::number(filament, "settings_extruder_temp")) {
+        add("min_print_temperature", FieldValue::Int(t as i64));
+        add("max_print_temperature", FieldValue::Int(t as i64));
+    }
+    if let Some(t) = positive(json::number(filament, "settings_bed_temp")) {
+        add("min_bed_temperature", FieldValue::Int(t as i64));
+        add("max_bed_temperature", FieldValue::Int(t as i64));
+    }
+
+    let mut aux = Vec::new();
+    if let Some(used) = positive(json::number(spool, "used_weight")) {
+        // Whole grams, as the scale writes them
+        let used = (used + 0.5) as u64 as f64;
+        aux.extend(Field::new(AUX_FIELDS, "consumed_weight", FieldValue::Number(used)));
+    }
+    Some((main, aux))
+}
+
+/// The material type for Spoolman's free text: `PLA`, then `PLA+` or `PLA Matte` as `PLA`.
+fn material_type(def: &openprinttag::FieldDef, material: &str) -> Option<openprinttag::EnumValue> {
+    let material = material.trim();
+    def.item(material)
+        .or_else(|| def.item(material.trim_end_matches(|c: char| !c.is_ascii_alphanumeric())))
+        .or_else(|| def.item(material.split([' ', '-', '+', '/', '(']).next()?))
+}
+
+/// `RRGGBB` or `RRGGBBAA`, with or without `#`; opaque without alpha.
+fn rgba(hex: &str) -> Option<Vec<u8>> {
+    let hex = hex.trim().trim_start_matches('#');
+    if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
+        return None;
+    }
+    let mut out: Vec<u8> =
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok()).collect::<Option<_>>()?;
+    if out.len() == 3 {
+        out.push(0xff);
+    }
+    Some(out)
+}
+
+/// At most `max` bytes, cut at a character boundary.
+fn cut(s: &str, max: usize) -> &str {
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 async fn lookup(stack: Stack<'static>, server: IpEndpoint, uid: &[u8; 8], body: &str) -> Lookup {
-    let mut answer = [0u8; ANSWER_MAX];
+    let mut answer = vec![0u8; ANSWER_MAX];
     match request(stack, server, "POST", "/api/v1/tag/scan", body, &mut answer).await {
         Ok((200..=299, len)) => match json_field(&answer[..len], "matched_spool_id") {
             Some("null") => Lookup::Unlinked,
@@ -181,8 +386,9 @@ async fn request(
     body: &str,
     answer: &mut [u8],
 ) -> Result<(u16, usize), &'static str> {
-    let mut rx = [0u8; 1024];
-    let mut tx = [0u8; 1024];
+    // On the heap: buffers inside the future overflowed the stack of the second core
+    let mut rx = vec![0u8; 1024];
+    let mut tx = vec![0u8; 1024];
     let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
     socket.set_timeout(Some(Duration::from_secs(TIMEOUT_S)));
     socket.connect(server).await.map_err(|_| "no connection")?;

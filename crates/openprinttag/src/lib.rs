@@ -13,6 +13,7 @@
 extern crate alloc;
 
 pub mod cbor;
+mod encode;
 mod fields;
 mod ndef;
 mod uuid;
@@ -21,6 +22,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+pub use encode::{AUX_REGION_SIZE, encode_nfcv};
 pub use fields::{
     AUX_FIELDS, EnumItem, EnumValue, FieldDef, FieldType, FieldValue, MAIN_FIELDS, META_FIELDS, Required,
 };
@@ -30,7 +32,7 @@ pub use uuid::Uuid;
 pub const MIME_TYPE: &str = "application/vnd.openprinttag";
 
 /// Sections may be at most this long (spec 3.1).
-const MAX_REGION_SIZE: usize = 512;
+pub(crate) const MAX_REGION_SIZE: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -49,6 +51,8 @@ pub enum Error {
     NoAuxRegion,
     /// The new aux section does not fit into the region the tag allocated for it.
     AuxRegionFull,
+    /// The data does not fit on the tag, or the tag is too large for a short capability container.
+    DoesNotFit,
 }
 
 impl fmt::Display for Error {
@@ -63,6 +67,7 @@ impl fmt::Display for Error {
             Error::InvalidMeta => "invalid meta section",
             Error::NoAuxRegion => "no usable aux section",
             Error::AuxRegionFull => "aux section is full",
+            Error::DoesNotFit => "data does not fit on the tag",
         })
     }
 }
@@ -112,6 +117,13 @@ pub struct Field {
 pub struct RawField {
     pub key: Vec<u8>,
     pub value: Vec<u8>,
+}
+
+impl Field {
+    /// The field `name` of `table` with a value, if the table has such a field.
+    pub fn new(table: &'static [FieldDef], name: &str, value: FieldValue) -> Option<Field> {
+        table.iter().find(|d| d.name == name).map(|def| Field { def, value })
+    }
 }
 
 impl Section {
