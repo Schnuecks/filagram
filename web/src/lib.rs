@@ -1,5 +1,5 @@
 //! Live page of the station: polls `/api/status` once a second and shows weight, spool and
-//! filament; "Nullpunkt setzen" posts to `/api/tare`.
+//! filament; "Nullpunkt setzen" posts to `/api/tare`, "Auf Tag schreiben" to `/api/write`.
 //!
 //! The markup and styles are in `index.html`; `cargo xtask web` builds this crate for
 //! WebAssembly and puts it next to the page in `firmware/web/`.
@@ -21,6 +21,10 @@ thread_local! {
     static SHOWN: Cell<Option<f64>> = const { Cell::new(None) };
     /// Uptime when the zero was requested; a zero taken at or after it answers the request.
     static TARE_FROM: Cell<Option<f64>> = const { Cell::new(None) };
+    /// Number of the last write result before the request; a higher one answers it.
+    static WRITE_FROM: Cell<Option<f64>> = const { Cell::new(None) };
+    /// Filament on display, offered for writing; `None` while it cannot be written.
+    static WRITABLE: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
 #[wasm_bindgen(start)]
@@ -28,6 +32,9 @@ pub fn start() {
     let tare = Closure::<dyn FnMut()>::new(|| spawn_local(tare()));
     button().set_onclick(Some(tare.as_ref().unchecked_ref()));
     tare.forget();
+    let write = Closure::<dyn FnMut()>::new(|| spawn_local(write()));
+    write_button().set_onclick(Some(write.as_ref().unchecked_ref()));
+    write.forget();
     spawn_local(async {
         loop {
             if tick().await.is_err() {
@@ -84,6 +91,10 @@ async fn tick() -> Result<(), JsValue> {
         rows += &row("Laut Tag übrig", num(&p, "tag_remaining_g").map(|v| format!("{} g", grams(Some(v)))));
 
         let filament = w.zip(container).map(|(w, c)| w - c);
+        WRITABLE.set(match (filament, full) {
+            (Some(f), Some(full)) if full > 0.0 && f >= -20.0 => Some(f.clamp(0.0, full)),
+            _ => None,
+        });
         set_text("filament", &grams(filament.map(|f| f.max(0.0))));
         let percent = match (filament, full) {
             (Some(f), Some(full)) if full != 0.0 => (f / full * 100.0).clamp(0.0, 100.0),
@@ -102,6 +113,7 @@ async fn tick() -> Result<(), JsValue> {
             },
         );
     } else {
+        WRITABLE.set(None);
         set_text("filament", "–");
         el("bar").style().set_property("width", "0")?;
         set_text(
@@ -123,6 +135,15 @@ async fn tick() -> Result<(), JsValue> {
         button().set_disabled(false);
         TARE_FROM.set(None);
     }
+
+    let last = get(&s, "last_write");
+    if let Some(from) = WRITE_FROM.get()
+        && num(&last, "seq").unwrap_or(0.0) > from
+    {
+        set_text("writenote", &write_note(text(&last, "result").as_deref(), num(&last, "remaining_g")));
+        WRITE_FROM.set(None);
+    }
+    write_button().set_disabled(WRITE_FROM.get().is_some() || WRITABLE.get().is_none());
 
     let ready = get(&s, "nfc_ready").as_bool() == Some(true);
     let minutes = (num(&s, "uptime_s").unwrap_or(0.0) / 60.0).floor();
@@ -146,6 +167,48 @@ async fn tare() {
         set_text("tarenote", "Keine Verbindung zur Station.");
         button().set_disabled(false);
         TARE_FROM.set(None);
+    }
+}
+
+async fn write() {
+    let Some(filament) = WRITABLE.get() else { return };
+    let window = web_sys::window().unwrap();
+    let question = format!("{} g Filament auf den Tag schreiben?", grams(Some(filament)));
+    if !window.confirm_with_message(&question).unwrap_or(false) {
+        return;
+    }
+    write_button().set_disabled(true);
+    set_text("writenote", "Wird auf den Tag geschrieben … Spule nicht bewegen.");
+    let request = async {
+        let s = fetch_json("/api/status", "GET").await?;
+        WRITE_FROM.set(Some(num(&get(&s, "last_write"), "seq").unwrap_or(0.0)));
+        fetch_json("/api/write", "POST").await
+    };
+    if request.await.is_err() {
+        set_text("writenote", "Keine Verbindung zur Station.");
+        WRITE_FROM.set(None);
+    }
+}
+
+/// What the station answered to a write, in words.
+fn write_note(result: Option<&str>, remaining: Option<f64>) -> String {
+    match result {
+        Some("written") => format!("Auf den Tag geschrieben: {} g übrig.", grams(remaining)),
+        Some("no_reader") => "NFC-Leser nicht verfügbar.".into(),
+        Some("no_tag" | "tag_gone") => "Kein Tag auf der Waage.".into(),
+        Some("no_data") => "Tag ohne OpenPrintTag-Daten.".into(),
+        Some("no_container") => "Leerspulengewicht unbekannt.".into(),
+        Some("no_full") => "Vollgewicht unbekannt.".into(),
+        Some("no_weight") => "Noch kein Gewicht gemessen.".into(),
+        Some("unsteady") => "Gewicht nicht ruhig, bitte noch einmal.".into(),
+        Some("below_container") => "Die Waage zeigt weniger als die leere Spule.".into(),
+        Some("no_aux") => "Der Tag hat keinen Bereich für das Restgewicht.".into(),
+        Some("aux_full") => "Der Bereich für das Restgewicht auf dem Tag ist voll.".into(),
+        Some("read_failed") => "Tag konnte nicht gelesen werden.".into(),
+        Some("write_failed") => "Schreiben fehlgeschlagen, Spule ruhig liegen lassen und noch einmal.".into(),
+        Some("verify_failed") => "Prüfen nach dem Schreiben fehlgeschlagen, bitte noch einmal.".into(),
+        Some(other) => format!("Nicht geschrieben ({other})."),
+        None => "Nicht geschrieben.".into(),
     }
 }
 
@@ -237,6 +300,10 @@ fn el(id: &str) -> HtmlElement {
 
 fn button() -> HtmlButtonElement {
     el("tare").unchecked_into()
+}
+
+fn write_button() -> HtmlButtonElement {
+    el("write").unchecked_into()
 }
 
 fn set_text(id: &str, text: &str) {

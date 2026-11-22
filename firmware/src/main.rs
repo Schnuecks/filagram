@@ -10,6 +10,11 @@
 //! once with its UID, its system information and its memory as hex; taking it away is
 //! reported too.
 //!
+//! Write: "Auf Tag schreiben" on the web page stores the filament on the scale in the tag,
+//! as `consumed_weight` in its aux section (full weight less the filament, whole grams).
+//! It needs the empty spool and full weight, a steady reading and the tag still on the
+//! scale; only the changed blocks are written, then read back and compared.
+//!
 //! Zero: with the spool plate on and no spool, press "Nullpunkt setzen" on the web page;
 //! with the plate off, the button on top of the Atom does the same. The zero is stored in flash and used after every start, so a spool may lie on the scale
 //! while it powers up. The LED in the Atom flashes green when the zero is stored. Without
@@ -49,7 +54,7 @@ use m5scales::{ADDRESS, MiniScales};
 use openprinttag::{FieldValue, Tag};
 use smart_leds_trait::{RGB8, SmartLedsWrite};
 use st25r3916::{St25r3916, Uid};
-use state::{ContainerSource, Spool};
+use state::{ContainerSource, Spool, WriteResult};
 use static_cell::{ConstStaticCell, StaticCell};
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -97,6 +102,10 @@ const NFC_PROBE_TRIES: u32 = 10;
 const NFC_PROBE_RETRY_MS: u32 = 20;
 const NFC_INIT_TRIES: u32 = 5;
 const NFC_INIT_RETRY_MS: u32 = 200;
+/// Writing the weight needs a reading at most this spread, so no hand is on the spool.
+const WRITE_STEADY_G: f32 = 2.0;
+/// Writes per block before giving up; a tag moved during the write may miss one.
+const WRITE_TRIES: u32 = 3;
 
 /// `println!` with a carriage return, so serial consoles start each line at the left.
 macro_rules! line {
@@ -264,6 +273,9 @@ fn main() -> ! {
 
     let mut was_pressed = false;
     let mut atom_pressed = false;
+    // Weight and spread of the last reading, for writing to the tag
+    let mut last_reading: Option<(f32, f32)> = None;
+    let mut write_seq = 0u32;
     loop {
         let reading = read_average(&mut scale, &delay, SAMPLES, || {
             atom_pressed |= button.is_low();
@@ -272,6 +284,24 @@ fn main() -> ! {
             line!("zero requested from the web page");
             zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
             continue;
+        }
+        if state::take_write_request() {
+            write_seq += 1;
+            let result = if nfc_ready {
+                write_weight(&mut nfc, tag_uid.as_ref(), &mut spool, last_reading)
+            } else {
+                Err("no_reader")
+            };
+            let (result, remaining) = match result {
+                Ok(remaining) => ("written", Some(remaining)),
+                Err(reason) => (reason, None),
+            };
+            line!("NFC: write weight: {}", result);
+            let shown = spool.clone();
+            state::update(|s| {
+                s.last_write = Some(WriteResult { seq: write_seq, result, remaining });
+                s.spool = shown;
+            });
         }
         if atom_pressed {
             // Wait for release, so the hand is off the station while the zero is taken
@@ -292,6 +322,7 @@ fn main() -> ! {
             let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
             let filament = spool.as_ref().map(|s| filament_text(s, grams)).unwrap_or_default();
             line!("{:.1} g  (raw={} spread={:.1} g){}", grams, raw, spread_g, filament);
+            last_reading = Some((grams, spread_g));
             let uptime_s = (esp_hal::time::Instant::now().duration_since_epoch().as_millis() / 1000) as u32;
             state::update(|s| {
                 s.weight = Some(grams);
@@ -388,6 +419,93 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
         }
         Err(e) => line!("NFC: memory read failed: {:?}", e),
     }
+}
+
+/// Writes the filament on the scale to the tag as its consumed weight; returns the filament
+/// the tag holds now, or why nothing was written.
+fn write_weight(
+    nfc: &mut Nfc<'_, '_>,
+    uid: Option<&Uid>,
+    spool: &mut Option<Spool>,
+    reading: Option<(f32, f32)>,
+) -> Result<f32, &'static str> {
+    let uid = uid.ok_or("no_tag")?;
+    let s = spool.as_mut().ok_or("no_data")?;
+    let container = s.container.ok_or("no_container")?;
+    let full = s.full.filter(|&f| f > 0.0).ok_or("no_full")?;
+    let (grams, spread) = reading.ok_or("no_weight")?;
+    if spread > WRITE_STEADY_G {
+        return Err("unsteady");
+    }
+    let filament = grams - container;
+    if filament < -FILAMENT_TOLERANCE_G {
+        return Err("below_container");
+    }
+    // The tag stores whole grams of consumed filament
+    let consumed = round_half_up(full - filament.clamp(0.0, full));
+
+    if nfc.inventory().ok().flatten().as_ref() != Some(uid) {
+        return Err("tag_gone");
+    }
+    let info = nfc.system_info(uid).map_err(|e| {
+        line!("NFC: system information failed: {:?}", e);
+        "read_failed"
+    })?;
+    let size = info.memory_size();
+    let bs = usize::from(info.block_size);
+    if bs == 0 || size > TAG_MEMORY_MAX {
+        return Err("read_failed");
+    }
+    let mut memory = [0u8; TAG_MEMORY_MAX];
+    nfc.read_memory(uid, &info, &mut memory).map_err(|e| {
+        line!("NFC: memory read failed: {:?}", e);
+        "read_failed"
+    })?;
+    let mut original = [0u8; TAG_MEMORY_MAX];
+    original[..size].copy_from_slice(&memory[..size]);
+    let range = openprinttag::set_consumed_weight(&mut memory[..size], f64::from(consumed)).map_err(|e| {
+        line!("OPT: cannot set the consumed weight: {}", e);
+        match e {
+            openprinttag::Error::NoAuxRegion => "no_aux",
+            openprinttag::Error::AuxRegionFull => "aux_full",
+            _ => "no_data",
+        }
+    })?;
+
+    for block in range.start / bs..range.end.div_ceil(bs) {
+        let at = block * bs..(block + 1) * bs;
+        if memory[at.clone()] == original[at.clone()] {
+            continue;
+        }
+        let mut result = Ok(());
+        for _ in 0..WRITE_TRIES {
+            result = nfc.write_block(uid, block as u8, &memory[at.clone()]);
+            if result.is_ok() {
+                break;
+            }
+        }
+        if let Err(e) = result {
+            line!("NFC: write of block {} failed: {:?}", block, e);
+            return Err("write_failed");
+        }
+    }
+
+    nfc.read_memory(uid, &info, &mut original).map_err(|e| {
+        line!("NFC: read back failed: {:?}", e);
+        "verify_failed"
+    })?;
+    if original[..size] != memory[..size] {
+        return Err("verify_failed");
+    }
+    let remaining = full - consumed;
+    line!("OPT: consumed weight {:.0} g written, {:.0} g left", consumed, remaining);
+    s.tag_remaining = Some(remaining);
+    Ok(remaining)
+}
+
+/// Nearest whole number for values from zero up; `f32::round` needs std.
+fn round_half_up(x: f32) -> f32 {
+    (x + 0.5) as u32 as f32
 }
 
 /// Filament on the scale: the weight less the empty spool, against the full and the tag's

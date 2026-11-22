@@ -2,8 +2,8 @@
 //!
 //! The station joins the network named in `wifi.conf`, takes an address over DHCP and serves
 //! a live page on port 80: `/` is the page with its WebAssembly (built from the `web` crate by
-//! `cargo xtask web`), `/api/status` the data as JSON, and a POST to `/api/tare` sets and
-//! stores the zero.
+//! `cargo xtask web`), `/api/status` the data as JSON, a POST to `/api/tare` sets and
+//! stores the zero, and a POST to `/api/write` writes the filament on the scale to the tag.
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -152,6 +152,10 @@ async fn http_task(stack: Stack<'static>) {
                 state::request_tare();
                 ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
             }
+            Some(("POST", "/api/write")) => {
+                state::request_write();
+                ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
+            }
             Some(_) => ("404 Not Found", "text/plain", Body::Static(b"not found\n")),
             None => ("400 Bad Request", "text/plain", Body::Static(b"bad request\n")),
         };
@@ -209,6 +213,14 @@ fn status_json(s: &Status) -> String {
             let _ = write!(j, ",\"last_tare\":{{\"uptime_s\":{},\"stored\":{}}}", at, stored);
         }
         None => j.push_str(",\"last_tare\":null"),
+    }
+    match s.last_write {
+        Some(w) => {
+            let _ = write!(j, ",\"last_write\":{{\"seq\":{},\"result\":\"{}\",", w.seq, w.result);
+            field_f32(&mut j, "remaining_g", w.remaining);
+            j.push('}');
+        }
+        None => j.push_str(",\"last_write\":null"),
     }
     j.push_str(",\"tag_uid\":");
     match s.tag_uid {

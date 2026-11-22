@@ -45,6 +45,10 @@ pub enum Error {
     NoOpenPrintTagRecord,
     /// The meta section is missing or not a CBOR map.
     InvalidMeta,
+    /// The tag has no aux section, or it is corrupt, so there is nowhere to write to.
+    NoAuxRegion,
+    /// The new aux section does not fit into the region the tag allocated for it.
+    AuxRegionFull,
 }
 
 impl fmt::Display for Error {
@@ -57,6 +61,8 @@ impl fmt::Display for Error {
             Error::InvalidNdef => "invalid NDEF message",
             Error::NoOpenPrintTagRecord => "no OpenPrintTag record",
             Error::InvalidMeta => "invalid meta section",
+            Error::NoAuxRegion => "no usable aux section",
+            Error::AuxRegionFull => "aux section is full",
         })
     }
 }
@@ -158,6 +164,51 @@ fn decode_map(table: &'static [FieldDef], memory: &[u8], section: &mut Section) 
         }
     }
     Ok(reader.position())
+}
+
+/// Sets `consumed_weight` in the aux section of an NFC-V memory image, in whole grams
+/// (negative values become 0); the other aux fields are kept byte for byte. Returns the
+/// range of `memory` that holds the aux region, which is all that changes.
+pub fn set_consumed_weight(memory: &mut [u8], grams: f64) -> Result<core::ops::Range<usize>, Error> {
+    let tag = Tag::from_nfcv(memory)?;
+    let region = tag.aux.map(|a| a.region).filter(|r| !r.corrupt).ok_or(Error::NoAuxRegion)?;
+    let range = region.absolute_offset..region.absolute_offset + region.size;
+    let old = &memory[range.clone()];
+
+    // Every pair except consumed_weight (key 0), verbatim
+    let mut kept = Vec::new();
+    let mut count = 1u64;
+    let mut reader = cbor::Reader::new(old);
+    let len = reader.map_header()?;
+    let mut index = 0u64;
+    loop {
+        match len {
+            Some(n) if index == n => break,
+            None if reader.take_break()? => break,
+            _ => {}
+        }
+        index += 1;
+        let start = reader.position();
+        let key = reader.read()?;
+        reader.read()?;
+        if key != cbor::Value::Uint(0) {
+            kept.extend_from_slice(&old[start..reader.position()]);
+            count += 1;
+        }
+    }
+
+    let mut out = Vec::with_capacity(region.size);
+    cbor::write_head(&mut out, 5, count);
+    cbor::write_head(&mut out, 0, 0);
+    let grams = if grams > 0.0 { (grams + 0.5) as u64 } else { 0 };
+    cbor::write_head(&mut out, 0, grams);
+    out.extend_from_slice(&kept);
+    if out.len() > region.size {
+        return Err(Error::AuxRegionFull);
+    }
+    out.resize(region.size, 0);
+    memory[range.clone()].copy_from_slice(&out);
+    Ok(range)
 }
 
 /// UUIDs of the entities on a tag, explicit or derived (spec 3.2).

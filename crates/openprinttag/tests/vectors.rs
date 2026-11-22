@@ -175,6 +175,35 @@ fn remaining_weight() {
 }
 
 #[test]
+fn sets_consumed_weight() {
+    let dir = spec_tests().join("encode_decode");
+    // 01: empty aux section; only the aux region may change
+    let before = fs::read(dir.join("01_data.bin")).unwrap();
+    let mut memory = before.clone();
+    let range = openprinttag::set_consumed_weight(&mut memory, 211.6).unwrap();
+    assert_eq!(range, 276..311);
+    assert_eq!(memory[..range.start], before[..range.start]);
+    assert_eq!(memory[range.end..], before[range.end..]);
+    let tag = Tag::from_nfcv(&memory).unwrap();
+    assert_eq!(tag.remaining_weight(), Some(800.0));
+    assert_eq!(tag.main, Tag::from_nfcv(&before).unwrap().main);
+
+    // 03: consumed weight and workgroup; the workgroup stays
+    let mut memory = fs::read(dir.join("03_data.bin")).unwrap();
+    openprinttag::set_consumed_weight(&mut memory, 50.0).unwrap();
+    let tag = Tag::from_nfcv(&memory).unwrap();
+    let aux = tag.aux.as_ref().unwrap();
+    assert_eq!(aux.get("consumed_weight").and_then(FieldValue::as_f64), Some(50.0));
+    assert_eq!(aux.get("workgroup").and_then(FieldValue::as_str), Some("myhome"));
+    assert_eq!(aux.fields.len(), 2);
+    assert_eq!(tag.remaining_weight(), Some(1000.0));
+
+    // More filament than the label says: nothing consumed
+    openprinttag::set_consumed_weight(&mut memory, -12.0).unwrap();
+    assert_eq!(Tag::from_nfcv(&memory).unwrap().remaining_weight(), Some(1050.0));
+}
+
+#[test]
 fn rejects_non_tags() {
     assert_eq!(Tag::from_nfcv(&[]), Err(openprinttag::Error::Truncated));
     assert_eq!(Tag::from_nfcv(&[0u8; 64]), Err(openprinttag::Error::NoCapabilityContainer));

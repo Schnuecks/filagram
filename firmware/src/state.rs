@@ -24,6 +24,19 @@ pub struct Status {
     pub uptime_s: u32,
     /// Last zero taken since start: uptime then, and whether it was stored in flash.
     pub last_tare: Option<(u32, bool)>,
+    /// Last attempt to write the weight to the tag.
+    pub last_write: Option<WriteResult>,
+}
+
+/// Outcome of writing the remaining filament to the tag.
+#[derive(Clone, Copy)]
+pub struct WriteResult {
+    /// Counts the attempts since start, so the page can tell a new result from the last one.
+    pub seq: u32,
+    /// `written`, or why nothing was written; the page words it.
+    pub result: &'static str,
+    /// Filament the tag holds now, when written.
+    pub remaining: Option<f32>,
 }
 
 /// What the station knows about the spool on the scale.
@@ -82,6 +95,7 @@ pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
     ip: None,
     uptime_s: 0,
     last_tare: None,
+    last_write: None,
 }));
 
 /// Set by the web page, taken by the scale loop.
@@ -94,6 +108,18 @@ pub fn request_tare() {
 /// True once per request.
 pub fn take_tare_request() -> bool {
     TARE_REQUEST.swap(false, Ordering::Relaxed)
+}
+
+/// Set by the web page, taken by the scale loop.
+static WRITE_REQUEST: AtomicBool = AtomicBool::new(false);
+
+pub fn request_write() {
+    WRITE_REQUEST.store(true, Ordering::Relaxed);
+}
+
+/// True once per request.
+pub fn take_write_request() -> bool {
+    WRITE_REQUEST.swap(false, Ordering::Relaxed)
 }
 
 pub fn update(f: impl FnOnce(&mut Status)) {
