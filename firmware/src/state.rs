@@ -305,3 +305,75 @@ pub fn ip() -> Option<[u8; 4]> {
 pub fn snapshot() -> Status {
     critical_section::with(|cs| STATUS.borrow_ref(cs).clone())
 }
+
+/// Cooperative core-1 parking handshake for SPI flash writes on core 0.
+///
+/// `FlashStorage::multicore_auto_park()` stalls core 1 via hardware registers, which can
+/// deadlock under `esp-rtos` if core 1 is stalled while holding a scheduler/critical-section
+/// lock (`esp-rs/esp-hal#6438`). Instead, core 1 parks itself cleanly in IRAM with only its
+/// local interrupts masked (no global spinlock held) while core 0 writes flash.
+static SECOND_CORE_PARK_READY: AtomicBool = AtomicBool::new(false);
+static FLASH_PARK_REQ: AtomicBool = AtomicBool::new(false);
+static FLASH_PARK_ACK: AtomicBool = AtomicBool::new(false);
+
+#[inline(always)]
+pub fn mark_second_core_park_ready() {
+    SECOND_CORE_PARK_READY.store(true, Ordering::Release);
+}
+
+#[inline(always)]
+pub fn second_core_park_ready() -> bool {
+    SECOND_CORE_PARK_READY.load(Ordering::Acquire)
+}
+
+#[inline(always)]
+pub fn flash_park_requested() -> bool {
+    FLASH_PARK_REQ.load(Ordering::Acquire)
+}
+
+#[inline(always)]
+pub fn request_flash_park() {
+    FLASH_PARK_REQ.store(true, Ordering::Release);
+    while !FLASH_PARK_ACK.load(Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+}
+
+#[inline(always)]
+pub fn release_flash_park() {
+    FLASH_PARK_REQ.store(false, Ordering::Release);
+    while FLASH_PARK_ACK.load(Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+}
+
+/// Spins in IRAM with all maskable interrupts disabled on the calling core until core 0
+/// releases the flash park request. Touches only DRAM atomics and holds no shared lock.
+#[esp_hal::ram]
+pub fn park_this_core_in_ram() {
+    let prev_ps: u32;
+    // SAFETY: `rsil` saves PS and sets INTLEVEL=5 (all maskable interrupts on ESP32-S3,
+    // matching `esp-sync`) on this core only; `wsr.ps` + `rsync` restores the exact
+    // previous PS before returning. Omitting `nomem` keeps both `asm!` blocks as compiler
+    // memory fences around the atomic handshake.
+    unsafe {
+        core::arch::asm!(
+            "rsil {0}, 5",
+            out(reg) prev_ps,
+            options(nostack),
+        );
+    }
+    FLASH_PARK_ACK.store(true, Ordering::Release);
+    while FLASH_PARK_REQ.load(Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+    FLASH_PARK_ACK.store(false, Ordering::Release);
+    unsafe {
+        core::arch::asm!(
+            "wsr.ps {0}",
+            "rsync",
+            in(reg) prev_ps,
+            options(nostack),
+        );
+    }
+}

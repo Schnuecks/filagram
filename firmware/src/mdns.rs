@@ -15,6 +15,8 @@ const MDNS_PORT: u16 = 5353;
 const HOST_LABEL: &[u8] = b"spoolstation";
 const LOCAL_LABEL: &[u8] = b"local";
 const TYPE_A: u16 = 1;
+const TYPE_AAAA: u16 = 28;
+const TYPE_NSEC: u16 = 47;
 const TYPE_ANY: u16 = 255;
 const TTL_SECS: u32 = 120;
 
@@ -50,17 +52,20 @@ pub async fn task(stack: Stack<'static>) {
         if let Err(e) = stack.join_multicast_group(IpAddress::Ipv4(MDNS_ADDR)) {
             line!("MDNS: join multicast failed: {:?}", e);
         }
-        let reply = build_response(ip);
+        let announce = build_response(ip, [0, 0], true, false);
         // Announce twice briefly apart so nearby hosts update their cache quickly
-        let _ = socket.send_to(&reply, multicast).await;
+        let _ = socket.send_to(&announce, multicast).await;
         Timer::after(Duration::from_millis(250)).await;
-        let _ = socket.send_to(&reply, multicast).await;
+        let _ = socket.send_to(&announce, multicast).await;
 
         loop {
             match select(socket.recv_from(&mut packet), stack.wait_config_down()).await {
                 Either::First(Ok((n, meta))) => {
-                    if let Some(unicast) = matches_our_query(&packet[..n]) {
-                        let dest = if unicast { meta.endpoint } else { multicast };
+                    if let Some(q) = matches_our_query(&packet[..n]) {
+                        let legacy = meta.endpoint.port != MDNS_PORT;
+                        let id = if legacy { [packet[0], packet[1]] } else { [0, 0] };
+                        let reply = build_response(ip, id, !legacy, q.want_aaaa);
+                        let dest = if q.unicast || legacy { meta.endpoint } else { multicast };
                         let _ = socket.send_to(&reply, dest).await;
                     }
                 }
@@ -71,9 +76,15 @@ pub async fn task(stack: Stack<'static>) {
     }
 }
 
-/// Checks if `msg` is an mDNS query asking for `spoolstation.local` (A or ANY).
-/// Returns `Some(true)` if the unicast-response (QU) bit was set, `Some(false)` for multicast.
-fn matches_our_query(msg: &[u8]) -> Option<bool> {
+struct QueryMatch {
+    want_aaaa: bool,
+    unicast: bool,
+}
+
+/// Checks if `msg` is an mDNS query asking for `spoolstation.local` (`A`, `AAAA`, or `ANY`).
+/// Dual-stack resolvers (macOS `mDNSResponder`, browsers) query `AAAA` alongside `A` and
+/// stall for seconds unless answered with an RFC 6762 `NSEC` record proving only `A` exists.
+fn matches_our_query(msg: &[u8]) -> Option<QueryMatch> {
     if msg.len() < 12 {
         return None;
     }
@@ -83,6 +94,9 @@ fn matches_our_query(msg: &[u8]) -> Option<bool> {
     }
     let qdcount = u16::from_be_bytes([msg[4], msg[5]]);
     let mut pos = 12usize;
+    let mut any_match = false;
+    let mut want_aaaa = false;
+    let mut unicast = false;
     for _ in 0..qdcount {
         let (matched, next) = match_name(msg, pos)?;
         if next + 4 > msg.len() {
@@ -91,11 +105,22 @@ fn matches_our_query(msg: &[u8]) -> Option<bool> {
         let qtype = u16::from_be_bytes([msg[next], msg[next + 1]]);
         let qclass = u16::from_be_bytes([msg[next + 2], msg[next + 3]]);
         pos = next + 4;
-        if matched && matches!(qtype, TYPE_A | TYPE_ANY) && (qclass & 0x7fff == 1 || qclass & 0x7fff == 255) {
-            return Some(qclass & 0x8000 != 0);
+        if matched && (qclass & 0x7fff == 1 || qclass & 0x7fff == 255) {
+            match qtype {
+                TYPE_A | TYPE_ANY => {
+                    any_match = true;
+                    unicast |= qclass & 0x8000 != 0;
+                }
+                TYPE_AAAA => {
+                    any_match = true;
+                    want_aaaa = true;
+                    unicast |= qclass & 0x8000 != 0;
+                }
+                _ => {}
+            }
         }
     }
-    None
+    any_match.then_some(QueryMatch { want_aaaa, unicast })
 }
 
 /// Walks a DNS name at `start` (supporting compression pointers) and reports whether it equals
@@ -142,14 +167,46 @@ fn match_name(msg: &[u8], start: usize) -> Option<(bool, usize)> {
     }
 }
 
-/// Authoritative mDNS A-record answer for `spoolstation.local`.
-fn build_response(ip: [u8; 4]) -> [u8; 46] {
-    let mut out = [0u8; 46];
-    // Header: ID = 0, QR = 1 | AA = 1 (0x8400), ANCOUNT = 1
+/// Authoritative mDNS response for `spoolstation.local`: an `A` record plus an RFC 6762
+/// `NSEC` record whose type bitmap (`0x00, 0x01, 0x40`) proves only `A` (no `AAAA`) exists.
+/// When answering an `AAAA` query (`nsec_in_answer`), both records go in the Answer section;
+/// otherwise `A` is in Answer and `NSEC` is in Additional.
+fn build_response(ip: [u8; 4], id: [u8; 2], cache_flush: bool, nsec_in_answer: bool) -> [u8; 81] {
+    let mut out = [0u8; 81];
+    let class = if cache_flush { 0x8001u16 } else { 0x0001u16 };
+    // Header: ID, QR = 1 | AA = 1 (0x8400), ANCOUNT / ARCOUNT
+    out[0..2].copy_from_slice(&id);
     out[2] = 0x84;
-    out[7] = 1;
-    // Name: \x0cspoolstation\x05local\x00
-    let mut i = 12;
+    if nsec_in_answer {
+        out[7] = 2;
+    } else {
+        out[7] = 1;
+        out[11] = 1;
+    }
+    // Name at offset 12: \x0cspoolstation\x05local\x00 (20 bytes -> ends at 32)
+    let mut i = write_name(&mut out, 12);
+    // Record 1: Type A (1), Class IN (+ cache-flush), TTL, RDLENGTH = 4, RDATA = IPv4
+    out[i..i + 2].copy_from_slice(&TYPE_A.to_be_bytes());
+    out[i + 2..i + 4].copy_from_slice(&class.to_be_bytes());
+    out[i + 4..i + 8].copy_from_slice(&TTL_SECS.to_be_bytes());
+    out[i + 8..i + 10].copy_from_slice(&4u16.to_be_bytes());
+    out[i + 10..i + 14].copy_from_slice(&ip);
+    i += 14;
+    // Record 2: NSEC proving only Type A exists (owner pointer -> offset 12)
+    out[i..i + 2].copy_from_slice(&[0xc0, 0x0c]);
+    i += 2;
+    out[i..i + 2].copy_from_slice(&TYPE_NSEC.to_be_bytes());
+    out[i + 2..i + 4].copy_from_slice(&class.to_be_bytes());
+    out[i + 4..i + 8].copy_from_slice(&TTL_SECS.to_be_bytes());
+    // RDLENGTH = 20 (uncompressed Next Domain Name) + 3 (Type Bit Map: window 0, len 1, bit 1 = A)
+    out[i + 8..i + 10].copy_from_slice(&23u16.to_be_bytes());
+    i += 10;
+    i = write_name(&mut out, i);
+    out[i..i + 3].copy_from_slice(&[0x00, 0x01, 0x40]);
+    out
+}
+
+fn write_name(out: &mut [u8], mut i: usize) -> usize {
     out[i] = HOST_LABEL.len() as u8;
     i += 1;
     out[i..i + HOST_LABEL.len()].copy_from_slice(HOST_LABEL);
@@ -159,12 +216,5 @@ fn build_response(ip: [u8; 4]) -> [u8; 46] {
     out[i..i + LOCAL_LABEL.len()].copy_from_slice(LOCAL_LABEL);
     i += LOCAL_LABEL.len();
     out[i] = 0;
-    i += 1;
-    // Type A (1), Class IN + cache-flush (0x8001), TTL, RDLENGTH = 4, RDATA = IPv4
-    out[i..i + 2].copy_from_slice(&TYPE_A.to_be_bytes());
-    out[i + 2..i + 4].copy_from_slice(&0x8001u16.to_be_bytes());
-    out[i + 4..i + 8].copy_from_slice(&TTL_SECS.to_be_bytes());
-    out[i + 8..i + 10].copy_from_slice(&4u16.to_be_bytes());
-    out[i + 10..i + 14].copy_from_slice(&ip);
-    out
+    i + 1
 }

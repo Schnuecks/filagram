@@ -55,6 +55,8 @@ pub async fn start(spawner: Spawner, wifi: WIFI<'static>, usb: UsbSerialJtag<'st
 }
 
 async fn run(spawner: Spawner, wifi: WIFI<'static>, usb: UsbSerialJtag<'static, Blocking>, seed: u64) {
+    // Cooperative flash-park helper first so core 0 can safely write flash at any time
+    spawner.spawn(flash_park_task().unwrap());
     // Improv first: a browser asks for it within 1.5 s of opening the port, which restarts
     // the station, and starting the radio takes a while
     spawner.spawn(crate::improv::task(usb).unwrap());
@@ -108,6 +110,17 @@ pub fn connect_result(generation: u32) -> Option<bool> {
 async fn changed(generation: u32) {
     while settings::wifi_gen() == generation {
         Timer::after(Duration::from_millis(200)).await;
+    }
+}
+
+#[embassy_executor::task]
+async fn flash_park_task() {
+    state::mark_second_core_park_ready();
+    loop {
+        if state::flash_park_requested() {
+            state::park_this_core_in_ram();
+        }
+        Timer::after(Duration::from_millis(5)).await;
     }
 }
 

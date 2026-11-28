@@ -31,6 +31,7 @@
 
 #![no_std]
 #![no_main]
+#![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
 
 extern crate alloc;
 
@@ -131,12 +132,23 @@ fn main() -> ! {
     esp_alloc::heap_allocator!(size: HEAP_SIZE);
     let delay = Delay::new();
 
-    // Settings first, before the network starts with them; core 1 is parked while the
-    // flash is written
-    let mut flash = FlashStorage::new(peripherals.FLASH).multicore_auto_park();
-    let stored = load_settings(&mut flash);
-    line!("settings: {}", if stored.is_some() { "from flash" } else { "built in" });
-    settings::init(stored);
+    // Settings, stored zero and NVS partition address first, while only core 0 is running.
+    // After core 1 starts, flash writes run through `flash_write_and_verify_sector` in IRAM
+    // with core 1 cooperatively parked and ESP32-S3 caches explicitly suspended (avoiding
+    // both `esp-storage`'s missing cache suspend on ESP32-S3 and `multicore_auto_park()`'s
+    // hardware-STALL deadlock under `esp-rtos`, `esp-rs/esp-hal#6438`).
+    let nvs_base = {
+        let mut flash = FlashStorage::new(peripherals.FLASH);
+        let base = nvs_partition(&mut flash)
+            .filter(|e| e.offset().is_multiple_of(4096) && e.len() >= settings::OFFSET + 4096)
+            .map(|e| e.offset());
+        let stored = load_settings(&mut flash);
+        let stored_zero = load_zero(&mut flash);
+        line!("settings: {}", if stored.is_some() { "from flash" } else { "built in" });
+        settings::init(stored);
+        (base, stored_zero)
+    };
+    let (nvs_base, stored_zero) = nvs_base;
 
     // Wi-Fi, the web server and Improv run on the second core; this core keeps the scale and
     // the reader. The radio starts even without a network, so Improv can set one.
@@ -277,7 +289,7 @@ fn main() -> ! {
     .unwrap();
     let _ = led.write([RGB8::default()]);
 
-    let mut zero = match load_zero(&mut flash) {
+    let mut zero = match stored_zero {
         Some(zero) => {
             line!("zero loaded from flash: raw={}", zero);
             zero
@@ -300,13 +312,13 @@ fn main() -> ! {
         });
         if state::take_tare_request() {
             line!("zero requested from the web page");
-            zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
+            zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
             last_led = RGB8::default();
             continue;
         }
         if let Some((seq, ref_grams)) = state::take_calibrate_request() {
             line!("calibration requested from the web page ({:.1} g)", ref_grams);
-            let outcome = calibrate_and_store(&mut scale, &delay, &mut flash, &mut led, zero, ref_grams);
+            let outcome = calibrate_and_store(&mut scale, &delay, nvs_base, &mut led, zero, ref_grams);
             let (result, cpg) = match outcome {
                 Ok(cpg) => ("calibrated", Some(cpg)),
                 Err(reason) => (reason, None),
@@ -376,7 +388,7 @@ fn main() -> ! {
             state::update(|s| s.last_program = Some(WriteResult { seq: program.seq, result, remaining }));
         }
         if settings::take_save_request() {
-            let stored = store_settings(&mut flash, &settings::get());
+            let stored = store_settings(nvs_base, &settings::get());
             line!("settings: {}", if stored { "stored in flash" } else { "could not be stored" });
         }
         if atom_pressed {
@@ -385,7 +397,7 @@ fn main() -> ! {
                 delay.delay_millis(10);
             }
             atom_pressed = false;
-            zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
+            zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
             last_led = RGB8::default();
             continue;
         }
@@ -412,7 +424,7 @@ fn main() -> ! {
 
         let pressed = scale.button_pressed().unwrap_or(false);
         if pressed && !was_pressed {
-            zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
+            zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
             last_led = RGB8::default();
         }
         was_pressed = pressed;
@@ -901,7 +913,7 @@ fn flash_led(led: &mut impl SmartLedsWrite<Color = RGB8>, delay: &Delay, color: 
 fn calibrate_and_store(
     scale: &mut Scale<'_, '_>,
     delay: &Delay,
-    flash: &mut FlashStorage<'_>,
+    nvs_base: Option<u32>,
     led: &mut impl SmartLedsWrite<Color = RGB8>,
     zero: i32,
     ref_grams: f32,
@@ -926,7 +938,7 @@ fn calibrate_and_store(
         return Err("unsteady");
     }
     settings::set_counts_per_gram(Some(new_cpg));
-    if !store_settings(flash, &settings::get()) {
+    if !store_settings(nvs_base, &settings::get()) {
         flash_led(led, delay, RGB8::new(45, 0, 0), 3);
         return Err("flash_failed");
     }
@@ -939,11 +951,11 @@ fn calibrate_and_store(
 fn tare_and_store(
     scale: &mut Scale<'_, '_>,
     delay: &Delay,
-    flash: &mut FlashStorage<'_>,
+    nvs_base: Option<u32>,
     led: &mut impl SmartLedsWrite<Color = RGB8>,
 ) -> i32 {
     let zero = tare(scale, delay);
-    let stored = store_zero(flash, zero);
+    let stored = store_zero(nvs_base, zero);
     let uptime_s = (esp_hal::time::Instant::now().duration_since_epoch().as_millis() / 1000) as u32;
     state::update(|s| s.last_tare = Some((uptime_s, stored)));
     let color = if stored {
@@ -957,6 +969,74 @@ fn tare_and_store(
     zero
 }
 
+unsafe extern "C" {
+    fn rom_Cache_Suspend_ICache() -> u32;
+    fn rom_Cache_Suspend_DCache() -> u32;
+    fn Cache_Resume_ICache(autoload: u32);
+    fn Cache_Resume_DCache(autoload: u32);
+    fn esp_rom_spiflash_unlock() -> i32;
+    fn esp_rom_spiflash_read(src_addr: u32, dest: *mut u32, len: u32) -> i32;
+    fn esp_rom_spiflash_erase_sector(sector_num: u32) -> i32;
+    fn esp_rom_spiflash_write(dest_addr: u32, src: *const u32, len: u32) -> i32;
+}
+
+/// Erases the 4096-byte sector at `sector_addr`, programs `words`, and reads them back into
+/// `verify`. Runs entirely from IRAM with core 1 cooperatively parked, both cores' maskable
+/// interrupts disabled, and ESP32-S3 caches suspended (including the FSM-idle wait for
+/// `ESP_ROM_HAS_CACHE_SUSPEND_WAITI_BUG`).
+#[esp_hal::ram]
+fn flash_write_and_verify_sector(sector_addr: u32, words: &[u32], verify: &mut [u32]) -> bool {
+    const EXTMEM_CACHE_STATE_REG: *const u32 = 0x600C_4130 as *const u32;
+    if !sector_addr.is_multiple_of(4096) || words.len() != verify.len() || words.is_empty() {
+        return false;
+    }
+    let byte_len = (words.len() as u32) << 2;
+    let src = words.as_ptr();
+    let dst = verify.as_mut_ptr();
+    let sector = sector_addr >> 12;
+
+    let parked = state::second_core_park_ready();
+    if parked {
+        state::request_flash_park();
+    }
+
+    let prev_ps: u32;
+    unsafe {
+        core::arch::asm!("rsil {0}, 5", out(reg) prev_ps, options(nostack));
+    }
+
+    let ok = unsafe {
+        let icache = rom_Cache_Suspend_ICache();
+        while (EXTMEM_CACHE_STATE_REG.read_volatile() & 0x0FFF) != 1 {}
+        let dcache = rom_Cache_Suspend_DCache();
+        while ((EXTMEM_CACHE_STATE_REG.read_volatile() >> 12) & 0x0FFF) != 1 {}
+
+        let mut rc = esp_rom_spiflash_unlock();
+        if rc == 0 {
+            rc = esp_rom_spiflash_erase_sector(sector);
+        }
+        if rc == 0 {
+            rc = esp_rom_spiflash_write(sector_addr, src, byte_len);
+        }
+        if rc == 0 {
+            rc = esp_rom_spiflash_read(sector_addr, dst, byte_len);
+        }
+
+        Cache_Resume_DCache(dcache);
+        Cache_Resume_ICache(icache);
+        rc == 0
+    };
+
+    if parked {
+        state::release_flash_park();
+    }
+    unsafe {
+        core::arch::asm!("wsr.ps {0}", "rsync", in(reg) prev_ps, options(nostack));
+    }
+
+    ok
+}
+
 /// Settings record: magic, zero, and the zero inverted as a check, all little-endian.
 fn load_zero(flash: &mut FlashStorage<'_>) -> Option<i32> {
     let entry = nvs_partition(flash)?;
@@ -967,15 +1047,13 @@ fn load_zero(flash: &mut FlashStorage<'_>) -> Option<i32> {
     (word(0) == SETTINGS_MAGIC && word(8) == !zero).then_some(zero as i32)
 }
 
-fn store_zero(flash: &mut FlashStorage<'_>, zero: i32) -> bool {
-    let Some(entry) = nvs_partition(flash) else {
+fn store_zero(nvs_base: Option<u32>, zero: i32) -> bool {
+    let Some(base) = nvs_base else {
         return false;
     };
-    let mut record = [0u8; 12];
-    record[0..4].copy_from_slice(&SETTINGS_MAGIC.to_le_bytes());
-    record[4..8].copy_from_slice(&zero.to_le_bytes());
-    record[8..12].copy_from_slice(&(!(zero as u32)).to_le_bytes());
-    entry.as_flash_region(flash).write(0, &record).is_ok() && load_zero(flash) == Some(zero)
+    let words = [SETTINGS_MAGIC, zero as u32, !(zero as u32)];
+    let mut check = [0u32; 3];
+    flash_write_and_verify_sector(base, &words, &mut check) && check == words
 }
 
 fn load_settings(flash: &mut FlashStorage<'_>) -> Option<settings::Settings> {
@@ -985,16 +1063,24 @@ fn load_settings(flash: &mut FlashStorage<'_>) -> Option<settings::Settings> {
     settings::Settings::decode(&record)
 }
 
-fn store_settings(flash: &mut FlashStorage<'_>, settings: &settings::Settings) -> bool {
-    let Some(entry) = nvs_partition(flash) else {
+fn store_settings(nvs_base: Option<u32>, settings: &settings::Settings) -> bool {
+    let Some(base) = nvs_base else {
         return false;
     };
     let record = settings.encode();
     if record.len() > settings::MAX_LEN {
         return false;
     }
-    entry.as_flash_region(flash).write(settings::OFFSET, &record).is_ok()
-        && load_settings(flash).is_some_and(|loaded| loaded.encode() == record)
+    let word_count = record.len().div_ceil(4);
+    let mut bytes = [0xFFu8; settings::MAX_LEN];
+    bytes[..record.len()].copy_from_slice(&record);
+    let mut words = [0xFFFF_FFFFu32; settings::MAX_LEN / 4];
+    for i in 0..word_count {
+        words[i] = u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+    }
+    let mut check = [0u32; settings::MAX_LEN / 4];
+    flash_write_and_verify_sector(base + settings::OFFSET, &words[..word_count], &mut check[..word_count])
+        && check[..word_count] == words[..word_count]
 }
 
 fn nvs_partition(flash: &mut FlashStorage<'_>) -> Option<partitions::PartitionEntry> {
