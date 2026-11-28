@@ -27,6 +27,8 @@ pub struct Status {
     pub uptime_s: u32,
     /// Last zero taken since start: uptime then, and whether it was stored in flash.
     pub last_tare: Option<(u32, bool)>,
+    /// Last scale calibration from the web page (`remaining` holds the resulting counts/g).
+    pub last_calibrate: Option<WriteResult>,
     /// Last attempt to write the weight to the tag.
     pub last_write: Option<WriteResult>,
     /// Last attempt to write the whole tag from the form.
@@ -39,7 +41,7 @@ pub struct Status {
 /// The spool on the scale as Spoolman knows it.
 #[derive(Clone, Copy, Default)]
 pub struct SpoolmanStatus {
-    /// A Spoolman address was given at build time.
+    /// A Spoolman address is configured.
     pub configured: bool,
     /// The tag the lookup belongs to.
     pub tag: Option<[u8; 8]>,
@@ -105,14 +107,14 @@ pub struct FillResult {
     pub data: Option<TagData>,
 }
 
-/// Outcome of writing the remaining filament to the tag.
+/// Outcome of writing the remaining filament to the tag, programming a tag or calibrating.
 #[derive(Clone, Copy)]
 pub struct WriteResult {
     /// Counts the attempts since start, so the page can tell a new result from the last one.
     pub seq: u32,
-    /// `written`, or why nothing was written; the page words it.
+    /// `written` / `calibrated`, or why nothing was done; the page words it.
     pub result: &'static str,
-    /// Filament the tag holds now, when written.
+    /// Filament the tag holds now (or calibrated counts/g).
     pub remaining: Option<f32>,
 }
 
@@ -134,6 +136,12 @@ pub struct Spool {
     pub full: Option<f32>,
     /// Filament left according to the tag (full weight minus consumed weight).
     pub tag_remaining: Option<f32>,
+    pub print_temp: Option<f32>,
+    pub bed_temp: Option<f32>,
+    pub density: Option<f32>,
+    pub diameter_mm: Option<f32>,
+    /// Tag declares `write_protection` other than `no` (main section cannot be overwritten).
+    pub write_protected: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -172,6 +180,7 @@ pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
     ip: None,
     uptime_s: 0,
     last_tare: None,
+    last_calibrate: None,
     last_write: None,
     last_program: None,
     spoolman_fill: None,
@@ -224,6 +233,22 @@ pub fn request_tag_write(data: &TagData) {
 
 pub fn take_program_request() -> Option<ProgramRequest> {
     critical_section::with(|cs| PROGRAM_REQUEST.borrow_ref_mut(cs).take())
+}
+
+static CALIBRATE_SEQ: AtomicU32 = AtomicU32::new(0);
+static CALIBRATE_REQUEST: Mutex<RefCell<Option<(u32, f32)>>> = Mutex::new(RefCell::new(None));
+
+/// Asks the scale loop to calibrate with a known reference weight in grams.
+pub fn request_calibrate(grams: f32) {
+    let seq = CALIBRATE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    critical_section::with(|cs| {
+        *CALIBRATE_REQUEST.borrow_ref_mut(cs) = Some((seq, grams));
+        STATUS.borrow_ref_mut(cs).last_calibrate = Some(WriteResult { seq, result: "pending", remaining: None });
+    });
+}
+
+pub fn take_calibrate_request() -> Option<(u32, f32)> {
+    critical_section::with(|cs| CALIBRATE_REQUEST.borrow_ref_mut(cs).take())
 }
 
 static FILL_SEQ: AtomicU32 = AtomicU32::new(0);

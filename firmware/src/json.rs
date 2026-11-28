@@ -1,5 +1,6 @@
-//! Just enough JSON to read Spoolman's answers: members of an object by name, strings and
-//! numbers. Values stay slices of the text, so nothing is copied but decoded strings.
+//! Just enough JSON to read Spoolman's answers and web requests: members of an object by
+//! name, strings and numbers. Values stay slices of the text, so nothing is copied but
+//! decoded strings.
 
 use alloc::string::String;
 
@@ -12,7 +13,8 @@ pub fn text(json: &[u8]) -> &str {
 }
 
 /// The raw value of the member `key` at the top level of the object `obj`; nested objects
-/// with the same member name do not count.
+/// with the same member name do not count. If the target value itself is a nested object
+/// truncated at the buffer end, returns the available prefix so early fields remain readable.
 pub fn member<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
     let mut rest = obj.trim_start().strip_prefix('{')?;
     loop {
@@ -21,7 +23,12 @@ pub fn member<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
         let name_len = string_len(name_and_more)?;
         let name = &name_and_more[..name_len];
         let value = name_and_more[name_len + 1..].trim_start().strip_prefix(':')?.trim_start();
-        let len = value_len(value)?;
+        let len = match value_len(value) {
+            Some(len) => len,
+            // Target object truncated at end of buffer: still return its prefix for nested reads
+            None if name == key && value.starts_with('{') => return Some(value),
+            None => return None,
+        };
         if name == key {
             return Some(&value[..len]);
         }

@@ -337,6 +337,7 @@ pub(crate) async fn post_json(url: &str, body: &str) -> Result<JsValue, JsValue>
     let init = RequestInit::new();
     init.set_method("POST");
     init.set_cache(RequestCache::NoStore);
+    init.set_headers(&json_headers());
     init.set_body(&JsValue::from_str(body));
     let response: Response =
         JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init(url, &init)).await?.dyn_into()?;
@@ -350,12 +351,21 @@ pub(crate) async fn fetch_json(url: &str, method: &str) -> Result<JsValue, JsVal
     let init = RequestInit::new();
     init.set_method(method);
     init.set_cache(RequestCache::NoStore);
+    if method == "POST" {
+        init.set_headers(&json_headers());
+    }
     let response: Response =
         JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init(url, &init)).await?.dyn_into()?;
     if !response.ok() {
         return Err(JsValue::from_str("HTTP error"));
     }
     JsFuture::from(response.json()?).await
+}
+
+fn json_headers() -> JsValue {
+    let headers = js_sys::Object::new();
+    let _ = Reflect::set(&headers, &"Content-Type".into(), &"application/json".into());
+    headers.into()
 }
 
 async fn sleep(ms: i32) {

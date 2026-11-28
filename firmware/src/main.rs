@@ -37,6 +37,7 @@ extern crate alloc;
 mod empty_spools;
 mod improv;
 mod json;
+mod mdns;
 mod net;
 mod settings;
 mod spoolman;
@@ -72,10 +73,8 @@ use static_cell::{ConstStaticCell, StaticCell};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// Raw counts per gram, measured with 433 g against the mean of the zero before and after;
-/// specific to one unit. The raw value falls under load, hence the sign. The unit's own
-/// calibration read 3.6 % low.
-const COUNTS_PER_GRAM: f32 = -182.7;
+/// Minimum raw count change from zero required for a valid 2-point calibration.
+const CALIBRATE_MIN_DELTA: i32 = 1000;
 /// Zero tracking: a steady reading this close to zero counts as an empty scale. The load
 /// cell needs a while to return after a load, the zero follows it. A spool weighs far more.
 const ZERO_TRACK_G: f32 = 5.0;
@@ -294,6 +293,7 @@ fn main() -> ! {
     // Weight and spread of the last reading, for writing to the tag
     let mut last_reading: Option<(f32, f32)> = None;
     let mut write_seq = 0u32;
+    let mut last_led = RGB8::default();
     loop {
         let reading = read_average(&mut scale, &delay, SAMPLES, || {
             atom_pressed |= button.is_low();
@@ -301,6 +301,19 @@ fn main() -> ! {
         if state::take_tare_request() {
             line!("zero requested from the web page");
             zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
+            last_led = RGB8::default();
+            continue;
+        }
+        if let Some((seq, ref_grams)) = state::take_calibrate_request() {
+            line!("calibration requested from the web page ({:.1} g)", ref_grams);
+            let outcome = calibrate_and_store(&mut scale, &delay, &mut flash, &mut led, zero, ref_grams);
+            let (result, cpg) = match outcome {
+                Ok(cpg) => ("calibrated", Some(cpg)),
+                Err(reason) => (reason, None),
+            };
+            line!("calibration: {}", result);
+            state::update(|s| s.last_calibrate = Some(WriteResult { seq, result, remaining: cpg }));
+            last_led = RGB8::default();
             continue;
         }
         if state::take_write_request() {
@@ -311,9 +324,16 @@ fn main() -> ! {
                 Err("no_reader")
             };
             let (result, remaining) = match result {
-                Ok(remaining) => ("written", Some(remaining)),
-                Err(reason) => (reason, None),
+                Ok(remaining) => {
+                    flash_led(&mut led, &delay, RGB8::new(0, 45, 0), 2);
+                    ("written", Some(remaining))
+                }
+                Err(reason) => {
+                    flash_led(&mut led, &delay, RGB8::new(45, 0, 0), 3);
+                    (reason, None)
+                }
             };
+            last_led = RGB8::default();
             line!("NFC: write weight: {}", result);
             let shown = spool.clone();
             // Spoolman takes the gross weight and its own empty spool weight
@@ -338,9 +358,16 @@ fn main() -> ! {
         if let Some(program) = state::take_program_request() {
             let result = if nfc_ready { program_tag(&mut nfc, tag_uid.as_ref(), &program) } else { Err("no_reader") };
             let (result, remaining) = match result {
-                Ok(remaining) => ("written", Some(remaining)),
-                Err(reason) => (reason, None),
+                Ok(remaining) => {
+                    flash_led(&mut led, &delay, RGB8::new(0, 45, 0), 2);
+                    ("written", Some(remaining))
+                }
+                Err(reason) => {
+                    flash_led(&mut led, &delay, RGB8::new(45, 0, 0), 3);
+                    (reason, None)
+                }
             };
+            last_led = RGB8::default();
             line!("NFC: write whole tag: {}", result);
             if result == "written" {
                 // Read like a newly laid tag, so page and Spoolman see the new data
@@ -359,16 +386,18 @@ fn main() -> ! {
             }
             atom_pressed = false;
             zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
+            last_led = RGB8::default();
             continue;
         }
         if let Some((raw, spread)) = reading {
-            let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
-            let spread_g = spread as f32 / -COUNTS_PER_GRAM;
+            let cpg = settings::counts_per_gram();
+            let grams = (raw - zero) as f32 / cpg;
+            let spread_g = spread as f32 / cpg.abs();
             if grams.abs() < ZERO_TRACK_G && spread_g < STEADY_G {
                 zero += (raw - zero) / ZERO_TRACK_STEP;
             }
             // Again, now that the zero may have moved
-            let grams = (raw - zero) as f32 / COUNTS_PER_GRAM;
+            let grams = (raw - zero) as f32 / cpg;
             let filament = spool.as_ref().map(|s| filament_text(s, grams)).unwrap_or_default();
             line!("{:.1} g  (raw={} spread={:.1} g){}", grams, raw, spread_g, filament);
             last_reading = Some((grams, spread_g));
@@ -384,11 +413,18 @@ fn main() -> ! {
         let pressed = scale.button_pressed().unwrap_or(false);
         if pressed && !was_pressed {
             zero = tare_and_store(&mut scale, &delay, &mut flash, &mut led);
+            last_led = RGB8::default();
         }
         was_pressed = pressed;
 
         if nfc_ready {
             poll_tag(&mut nfc, &mut tag_uid, &mut spool, settings::spoolman_configured());
+        }
+
+        let desired_led = status_led_color(state::ip().is_some(), tag_uid.is_some(), spool.is_some());
+        if desired_led != last_led {
+            let _ = led.write([desired_led]);
+            last_led = desired_led;
         }
     }
 }
@@ -600,6 +636,10 @@ fn program_tag(nfc: &mut Nfc<'_, '_>, uid: Option<&Uid>, program: &ProgramReques
         line!("NFC: memory read failed: {:?}", e);
         "read_failed"
     })?;
+    if Tag::from_nfcv(&original[..size]).ok().is_some_and(|t| is_write_protected(&t)) {
+        line!("OPT: tag is write-protected, refusing to overwrite main region");
+        return Err("write_protected");
+    }
     write_blocks(nfc, uid, &info, &original[..size], &memory, 0..size)?;
     let remaining = Tag::from_nfcv(&memory).ok().and_then(|t| t.remaining_weight()).map(|r| r as f32);
     line!("OPT: tag written anew");
@@ -696,6 +736,11 @@ fn print_openprinttag(memory: &[u8], uid: &Uid) -> Option<Spool> {
             }
         }
     }
+    let temp_mid = |lo_key, hi_key| match (weight(lo_key), weight(hi_key)) {
+        (Some(lo), Some(hi)) => Some((lo + hi) * 0.5),
+        (Some(v), None) | (None, Some(v)) => Some(v),
+        (None, None) => None,
+    };
     Some(Spool {
         brand,
         material_name: text("material_name"),
@@ -715,7 +760,16 @@ fn print_openprinttag(memory: &[u8], uid: &Uid) -> Option<Spool> {
         container_range,
         full: weight("actual_netto_full_weight").or_else(|| weight("nominal_netto_full_weight")),
         tag_remaining: tag.remaining_weight().map(|g| g as f32),
+        print_temp: temp_mid("min_print_temperature", "max_print_temperature"),
+        bed_temp: temp_mid("min_bed_temperature", "max_bed_temperature"),
+        density: weight("density"),
+        diameter_mm: weight("filament_diameter"),
+        write_protected: is_write_protected(&tag),
     })
+}
+
+fn is_write_protected(tag: &Tag) -> bool {
+    matches!(tag.main.get("write_protection"), Some(FieldValue::Enum(e)) if e.key != 0)
 }
 
 /// Empty spool weight for a brand and filament weight from the SpoolmanDB table: most
@@ -821,6 +875,66 @@ fn tare(scale: &mut Scale<'_, '_>, delay: &Delay) -> i32 {
     }
 }
 
+/// Subtle steady status colour on the Atom's RGB LED (visible outside the spool).
+fn status_led_color(online: bool, has_tag: bool, has_opt: bool) -> RGB8 {
+    if !online {
+        RGB8::new(18, 10, 0) // amber: offline / waiting for Wi-Fi
+    } else if has_opt {
+        RGB8::new(0, 14, 0) // green: OpenPrintTag on scale
+    } else if has_tag {
+        RGB8::new(12, 0, 16) // violet: blank / non-OPT tag on scale
+    } else {
+        RGB8::new(0, 4, 8) // dim cyan: ready in Wi-Fi
+    }
+}
+
+fn flash_led(led: &mut impl SmartLedsWrite<Color = RGB8>, delay: &Delay, color: RGB8, times: u32) {
+    for _ in 0..times {
+        let _ = led.write([color]);
+        delay.delay_millis(140);
+        let _ = led.write([RGB8::default()]);
+        delay.delay_millis(140);
+    }
+}
+
+/// 2-point calibration against `ref_grams` placed on the already-tared scale; persists to flash.
+fn calibrate_and_store(
+    scale: &mut Scale<'_, '_>,
+    delay: &Delay,
+    flash: &mut FlashStorage<'_>,
+    led: &mut impl SmartLedsWrite<Color = RGB8>,
+    zero: i32,
+    ref_grams: f32,
+) -> Result<f32, &'static str> {
+    if !ref_grams.is_finite() || ref_grams < 50.0 {
+        flash_led(led, delay, RGB8::new(45, 0, 0), 3);
+        return Err("too_light");
+    }
+    let Some((raw, spread)) = read_average(scale, delay, TARE_SAMPLES, || {}) else {
+        flash_led(led, delay, RGB8::new(45, 0, 0), 3);
+        return Err("read_failed");
+    };
+    let delta = raw - zero;
+    if delta.abs() < CALIBRATE_MIN_DELTA {
+        flash_led(led, delay, RGB8::new(45, 0, 0), 3);
+        return Err("no_load");
+    }
+    let new_cpg = delta as f32 / ref_grams;
+    let spread_g = spread as f32 / new_cpg.abs();
+    if spread_g > WRITE_STEADY_G {
+        flash_led(led, delay, RGB8::new(45, 0, 0), 3);
+        return Err("unsteady");
+    }
+    settings::set_counts_per_gram(Some(new_cpg));
+    if !store_settings(flash, &settings::get()) {
+        flash_led(led, delay, RGB8::new(45, 0, 0), 3);
+        return Err("flash_failed");
+    }
+    line!("calibration stored: {:.3} counts/g (raw={}, zero={}, ref={:.1} g)", new_cpg, raw, zero, ref_grams);
+    flash_led(led, delay, RGB8::new(0, 45, 0), 3);
+    Ok(new_cpg)
+}
+
 /// Sets the zero and stores it in flash; the LED flashes green when it is stored, red when not.
 fn tare_and_store(
     scale: &mut Scale<'_, '_>,
@@ -834,17 +948,12 @@ fn tare_and_store(
     state::update(|s| s.last_tare = Some((uptime_s, stored)));
     let color = if stored {
         line!("zero stored in flash");
-        RGB8::new(0, 40, 0)
+        RGB8::new(0, 45, 0)
     } else {
         line!("zero not stored: flash write failed");
-        RGB8::new(40, 0, 0)
+        RGB8::new(45, 0, 0)
     };
-    for _ in 0..3 {
-        let _ = led.write([color]);
-        delay.delay_millis(150);
-        let _ = led.write([RGB8::default()]);
-        delay.delay_millis(150);
-    }
+    flash_led(led, delay, color, 3);
     zero
 }
 
@@ -885,7 +994,7 @@ fn store_settings(flash: &mut FlashStorage<'_>, settings: &settings::Settings) -
         return false;
     }
     entry.as_flash_region(flash).write(settings::OFFSET, &record).is_ok()
-        && load_settings(flash).as_ref() == Some(settings)
+        && load_settings(flash).is_some_and(|loaded| loaded.encode() == record)
 }
 
 fn nvs_partition(flash: &mut FlashStorage<'_>) -> Option<partitions::PartitionEntry> {

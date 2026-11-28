@@ -57,18 +57,25 @@ jobs:
       - run: rustup component add rustfmt clippy
       - run: rustup target add riscv32imac-unknown-none-elf wasm32-unknown-unknown
       - run: cargo fmt --check
+      - run: cargo fmt --manifest-path firmware/Cargo.toml --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: cargo build --locked --lib -p openprinttag -p m5scales -p st25r3916 --target riscv32imac-unknown-none-elf
-      # The web page as the browser gets it; the firmware serves the copy in firmware/web/
+      - run: cargo build --locked --lib -p openprinttag -p m5scales -p st25r3916 -p nau7802 --target riscv32imac-unknown-none-elf
+      # Build the web page and its gzipped assets; passed to the firmware job so every
+      # flash image embeds the freshly built UI
       - run: cargo clippy --locked --release -p spoolstation-web --target wasm32-unknown-unknown -- -D warnings
       - run: cargo xtask web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-assets
+          path: firmware/web
+          retention-days: 1
       # This job runs as root; hand the workspace back for the next checkout as the runner user
       - if: always()
         run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   firmware:
-    needs: changes
+    needs: [changes, test]
     if: needs.changes.outputs.code == 'true'
     runs-on: [self-hosted, hessis]
     # The Xtensa toolchain of the ESP32-S3 comes with this image. It runs as root like the
@@ -89,6 +96,10 @@ jobs:
         working-directory: firmware
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: web-assets
+          path: firmware/web
       - name: Build
         run: |
           export PATH="/home/esp/.cargo/bin:$PATH"
@@ -143,37 +154,22 @@ jobs:
       - name: Render
         run: |
           mkdir -p models
-          for clearance in 0.10 0.15 0.20; do
-            openscad -D 'part="fit"' -D "clearance=$clearance" -o "models/fit-$clearance.stl" hardware/holder.scad
+          for p in base plate cone cable_bridge fit; do
+            openscad -D "part=\"$p\"" -o "models/station-$p.stl" hardware/station.scad
           done
-          openscad -D 'part="base"' -o models/base.stl hardware/holder.scad
-          openscad -D 'part="top"' -o models/top.stl hardware/holder.scad
-          for clearance in 0.00 0.05 0.10; do
-            openscad -D 'part="fit"' -D "clearance=$clearance" -o "models/u177-fit-$clearance.stl" hardware/u177-holder.scad
-          done
-          for p in fit base top station; do
-            [ "$p" = fit ] || openscad -D "part=\"$p\"" -o "models/u177-$p.stl" hardware/u177-holder.scad
-            xvfb-run -a openscad -D "part=\"$p\"" --imgsize=900,700 --viewall --autocenter -o "models/u177-$p.png" hardware/u177-holder.scad || true
-          done
-          for p in base top; do
-            xvfb-run -a openscad -D "part=\"$p\"" --imgsize=900,700 --viewall --autocenter -o "models/$p.png" hardware/holder.scad || true
-          done
-          # Station housing in its three variants
-          for v in lean solid premium; do
-            parts="base plate cone"
-            [ "$v" = solid ] && parts="$parts fit_cable"
-            [ "$v" = premium ] && parts="$parts inlay"
-            for p in $parts; do
-              openscad -D "variant=\"$v\"" -D "part=\"$p\"" -o "models/station-$v-$p.stl" hardware/station.scad
-            done
-            for p in assembly exploded; do
-              xvfb-run -a openscad -D "variant=\"$v\"" -D "part=\"$p\"" --imgsize=1000,760 --viewall --autocenter \
-                --camera=0,0,0,60,0,205 -o "models/station-$v-$p.png" hardware/station.scad || true
-            done
-          done
+          xvfb-run -a openscad -D 'part="assembly"' -D 'show_spool=false' --imgsize=1100,820 --viewall --autocenter \
+            --camera=0,0,0,55,0,35,0 -o models/station-assembly.png hardware/station.scad || true
+          xvfb-run -a openscad -D 'part="assembly"' -D 'show_spool=true' --imgsize=1100,820 --viewall --autocenter \
+            --camera=0,0,0,55,0,210,0 -o models/station-assembly-spool.png hardware/station.scad || true
+          xvfb-run -a openscad -D 'part="exploded"' -D 'show_spool=false' --imgsize=1100,820 --viewall --autocenter \
+            --camera=0,0,0,55,0,215,0 -o models/station-exploded.png hardware/station.scad || true
+          xvfb-run -a openscad -D 'part="section_x"' -D 'show_spool=false' --imgsize=1100,650 --viewall --autocenter \
+            --camera=0,0,0,82,0,0,0 -o models/station-section-x.png hardware/station.scad || true
+          xvfb-run -a openscad -D 'part="fit"' --imgsize=900,600 --viewall --autocenter \
+            --camera=0,0,0,40,0,25,0 -o models/station-fit.png hardware/station.scad || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: holder-models
+          name: station-models
           path: models
           retention-days: 14
       - if: always()
@@ -181,4 +177,3 @@ jobs:
       # This job runs as root; hand the workspace back for the next checkout as the runner user
       - if: always()
         run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
-

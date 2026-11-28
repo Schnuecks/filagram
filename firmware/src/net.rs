@@ -1,15 +1,15 @@
-//! Wi-Fi station and web server on the second core.
+//! Wi-Fi station, mDNS responder and web server on the second core.
 //!
-//! The station joins the network from the settings, takes an address over DHCP and serves
-//! a live page on port 80: `/` is the page with its WebAssembly (built from the `web` crate by
-//! `cargo xtask web`), `/api/status` the data as JSON, a POST to `/api/tare` sets and
-//! stores the zero, and a POST to `/api/write` writes the filament on the scale to the tag.
-//! With a Spoolman address, the task in `spoolman.rs` reports to Spoolman as well.
+//! The station joins the network from the settings, takes an address over DHCP, announces
+//! `spoolstation.local` via mDNS and serves a gzip-compressed live page on port 80: `/` is
+//! the page with its WebAssembly (built from the `web` crate by `cargo xtask web`),
+//! `/api/status` the data as JSON, `/api/tare` sets the zero, `/api/calibrate` runs a 2-point
+//! calibration, `/api/write` writes the filament weight, `/api/tag` writes a whole tag and
+//! `/api/settings` stores the Spoolman address.
 
 use alloc::string::String;
 use alloc::vec;
 use core::fmt::Write as _;
-
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
@@ -36,8 +36,10 @@ const RECONNECT_MS: u64 = 5000;
 /// Sockets listening at once; with a single one, a request arriving while it closes the last
 /// connection waits a full second for the client to retry.
 const HTTP_SOCKETS: usize = 3;
-/// Request head and body; the tag form posts a few hundred bytes.
-const REQUEST_MAX: usize = 2048;
+/// Request head and body; browser headers plus the tag form fit comfortably.
+const REQUEST_MAX: usize = 4096;
+/// ETag for the embedded web assets; changes on every commit/build.
+const ASSET_ETAG: &str = concat!("\"", env!("SPOOL_VERSION"), "\"");
 
 macro_rules! line {
     ($($arg:tt)*) => {{
@@ -66,8 +68,8 @@ async fn run(spawner: Spawner, wifi: WIFI<'static>, usb: UsbSerialJtag<'static, 
 
     let mut dhcp = embassy_net::DhcpConfig::default();
     dhcp.hostname = HOSTNAME.try_into().ok();
-    // DHCP, one socket per HTTP task and one for Spoolman
-    static RESOURCES: StaticCell<StackResources<{ HTTP_SOCKETS + 2 }>> = StaticCell::new();
+    // DHCP, HTTP sockets, Spoolman TCP, DNS and mDNS UDP
+    static RESOURCES: StaticCell<StackResources<{ HTTP_SOCKETS + 4 }>> = StaticCell::new();
     let (stack, runner) = embassy_net::new(
         Interface::station(),
         embassy_net::Config::dhcpv4(dhcp),
@@ -78,6 +80,7 @@ async fn run(spawner: Spawner, wifi: WIFI<'static>, usb: UsbSerialJtag<'static, 
     spawner.spawn(connection(controller).unwrap());
     spawner.spawn(net_task(runner).unwrap());
     spawner.spawn(address_task(stack).unwrap());
+    spawner.spawn(crate::mdns::task(stack).unwrap());
     for _ in 0..HTTP_SOCKETS {
         spawner.spawn(http_task(stack).unwrap());
     }
@@ -179,7 +182,7 @@ async fn address_task(stack: Stack<'static>) {
         if let Some(config) = stack.config_v4() {
             let ip = config.address.address().octets();
             line!(
-                "WIFI: address {}.{}.{}.{}, page at http://{}.{}.{}.{}/",
+                "WIFI: address {}.{}.{}.{}, page at http://{}.{}.{}.{}/ and http://{}.local/",
                 ip[0],
                 ip[1],
                 ip[2],
@@ -187,7 +190,8 @@ async fn address_task(stack: Stack<'static>) {
                 ip[0],
                 ip[1],
                 ip[2],
-                ip[3]
+                ip[3],
+                HOSTNAME
             );
             state::update(|s| s.ip = Some(ip));
         }
@@ -220,57 +224,122 @@ async fn http_task(stack: Stack<'static>) {
                 break;
             }
         }
-        let body_start = request[..len].windows(4).position(|w| w == b"\r\n\r\n").map_or(len, |p| p + 4);
+        let head_end = request[..len].windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(len);
+        let head_bytes = &request[..head_end];
+        let body_start = if head_end + 4 <= len { head_end + 4 } else { len };
         let body_text = crate::json::text(&request[body_start..len]);
-        let (status, content_type, body) = match request_line(&request[..len]) {
-            Some(("GET", "/")) => ("200 OK", "text/html; charset=utf-8", Body::Static(PAGE)),
-            Some(("GET", "/app.js")) => ("200 OK", "text/javascript; charset=utf-8", Body::Static(PAGE_JS)),
-            Some(("GET", "/app_bg.wasm")) => ("200 OK", "application/wasm", Body::Static(PAGE_WASM)),
-            Some(("GET", "/api/status")) => {
-                ("200 OK", "application/json", Body::Owned(status_json(&state::snapshot())))
-            }
-            Some(("POST", "/api/tare")) => {
-                state::request_tare();
-                ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
-            }
-            Some(("POST", "/api/write")) => {
-                state::request_write();
-                ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
-            }
-            Some(("POST", "/api/tag")) => {
-                state::request_tag_write(&TagData::from_json(body_text));
-                ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
-            }
-            Some(("POST", "/api/settings")) => match save_settings(body_text) {
-                Ok(()) => ("200 OK", "application/json", Body::Static(b"{\"ok\":true}")),
-                Err(reason) => {
-                    let mut j = String::new();
-                    let _ = write!(j, "{{\"ok\":false,\"error\":\"{}\"}}", reason);
-                    ("400 Bad Request", "application/json", Body::Owned(j))
-                }
-            },
-            Some(("POST", "/api/spoolman/fill")) => {
-                state::request_fill();
-                ("202 Accepted", "application/json", Body::Static(b"{\"ok\":true}"))
-            }
-            Some(_) => ("404 Not Found", "text/plain", Body::Static(b"not found\n")),
-            None => ("400 Bad Request", "text/plain", Body::Static(b"bad request\n")),
-        };
-        let body = body.as_bytes();
+
+        let response = handle_request(request_line(&request[..len]), head_bytes, body_text);
+        let body = response.body.as_bytes();
         let mut head = String::new();
-        let _ = write!(
-            head,
-            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-            status,
-            content_type,
-            body.len()
-        );
+        let _ = write!(head, "HTTP/1.1 {}\r\n", response.status);
+        if let Some(ct) = response.content_type {
+            let _ = write!(head, "Content-Type: {}\r\n", ct);
+        }
+        if response.gzip {
+            head.push_str("Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
+        }
+        if let Some(etag) = response.etag {
+            let _ = write!(head, "ETag: {}\r\nCache-Control: no-cache\r\n", etag);
+        } else {
+            head.push_str("Cache-Control: no-store\r\n");
+        }
+        let _ = write!(head, "Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+
         if socket.write_all(head.as_bytes()).await.is_ok() && socket.write_all(body).await.is_ok() {
             let _ = socket.flush().await;
         }
         socket.close();
         Timer::after(Duration::from_millis(20)).await;
         socket.abort();
+    }
+}
+
+struct Response {
+    status: &'static str,
+    content_type: Option<&'static str>,
+    gzip: bool,
+    etag: Option<&'static str>,
+    body: Body,
+}
+
+impl Response {
+    fn asset(head: &[u8], content_type: &'static str, data: &'static [u8]) -> Self {
+        if header_value(head, "if-none-match").is_some_and(|v| v.contains(ASSET_ETAG)) {
+            return Self {
+                status: "304 Not Modified",
+                content_type: None,
+                gzip: false,
+                etag: Some(ASSET_ETAG),
+                body: Body::Static(&[]),
+            };
+        }
+        Self {
+            status: "200 OK",
+            content_type: Some(content_type),
+            gzip: true,
+            etag: Some(ASSET_ETAG),
+            body: Body::Static(data),
+        }
+    }
+
+    fn json(status: &'static str, body: Body) -> Self {
+        Self { status, content_type: Some("application/json"), gzip: false, etag: None, body }
+    }
+
+    fn text(status: &'static str, body: &'static [u8]) -> Self {
+        Self { status, content_type: Some("text/plain"), gzip: false, etag: None, body: Body::Static(body) }
+    }
+}
+
+fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Response {
+    let Some((method, path)) = line else {
+        return Response::text("400 Bad Request", b"bad request\n");
+    };
+    // Require application/json on mutating API calls so browsers block cross-origin LAN CSRF
+    if method == "POST" && path.starts_with("/api/") && !is_json_content_type(head) {
+        return Response::json(
+            "415 Unsupported Media Type",
+            Body::Static(b"{\"ok\":false,\"error\":\"json_required\"}"),
+        );
+    }
+    match (method, path) {
+        ("GET", "/") => Response::asset(head, "text/html; charset=utf-8", PAGE_GZ),
+        ("GET", "/app.js") => Response::asset(head, "text/javascript; charset=utf-8", PAGE_JS_GZ),
+        ("GET", "/app_bg.wasm") => Response::asset(head, "application/wasm", PAGE_WASM_GZ),
+        ("GET", "/api/status") => Response::json("200 OK", Body::Owned(status_json(&state::snapshot()))),
+        ("POST", "/api/tare") => {
+            state::request_tare();
+            Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
+        }
+        ("POST", "/api/calibrate") => match crate::json::number(body, "grams") {
+            Some(g) if g.is_finite() && (50.0..=5000.0).contains(&g) => {
+                state::request_calibrate(g as f32);
+                Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
+            }
+            _ => Response::json("400 Bad Request", Body::Static(b"{\"ok\":false,\"error\":\"bad_grams\"}")),
+        },
+        ("POST", "/api/write") => {
+            state::request_write();
+            Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
+        }
+        ("POST", "/api/tag") => {
+            state::request_tag_write(&TagData::from_json(body));
+            Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
+        }
+        ("POST", "/api/settings") => match save_settings(body) {
+            Ok(()) => Response::json("200 OK", Body::Static(b"{\"ok\":true}")),
+            Err(reason) => {
+                let mut j = String::new();
+                let _ = write!(j, "{{\"ok\":false,\"error\":\"{}\"}}", reason);
+                Response::json("400 Bad Request", Body::Owned(j))
+            }
+        },
+        ("POST", "/api/spoolman/fill") => {
+            state::request_fill();
+            Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
+        }
+        _ => Response::text("404 Not Found", b"not found\n"),
     }
 }
 
@@ -298,6 +367,19 @@ fn request_line(request: &[u8]) -> Option<(&str, &str)> {
     Some((method, target.split('?').next().unwrap_or(target)))
 }
 
+fn header_value<'a>(head: &'a [u8], wanted: &str) -> Option<&'a str> {
+    crate::json::text(head).split("\r\n").skip(1).find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case(wanted).then_some(value.trim())
+    })
+}
+
+fn is_json_content_type(head: &[u8]) -> bool {
+    header_value(head, "content-type")
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+}
+
 fn status_json(s: &Status) -> String {
     let mut j = String::new();
     j.push('{');
@@ -310,6 +392,14 @@ fn status_json(s: &Status) -> String {
             let _ = write!(j, ",\"last_tare\":{{\"uptime_s\":{},\"stored\":{}}}", at, stored);
         }
         None => j.push_str(",\"last_tare\":null"),
+    }
+    match s.last_calibrate {
+        Some(c) => {
+            let _ = write!(j, ",\"last_calibrate\":{{\"seq\":{},\"result\":\"{}\",", c.seq, c.result);
+            field_f32(&mut j, "counts_per_gram", c.remaining);
+            j.push('}');
+        }
+        None => j.push_str(",\"last_calibrate\":null"),
     }
     match s.last_write {
         Some(w) => {
@@ -350,6 +440,12 @@ fn status_json(s: &Status) -> String {
     field_str(&mut j, "ssid", current.ssid.as_deref());
     j.push(',');
     field_str(&mut j, "spoolman", current.spoolman.as_deref());
+    let _ = write!(
+        j,
+        ",\"counts_per_gram\":{:.2},\"calibrated\":{}",
+        settings::counts_per_gram(),
+        current.counts_per_gram.is_some()
+    );
     j.push('}');
     let sm = &s.spoolman;
     let _ = write!(j, ",\"spoolman\":{{\"configured\":{},\"lookup\":\"{}\",", sm.configured, sm.lookup.as_str());
@@ -403,6 +499,15 @@ fn status_json(s: &Status) -> String {
             field_f32(&mut j, "tag_remaining_g", spool.tag_remaining);
             j.push(',');
             field_f32(&mut j, "filament_g", s.weight.and_then(|w| spool.filament(w)));
+            j.push(',');
+            field_f32(&mut j, "print_temp", spool.print_temp);
+            j.push(',');
+            field_f32(&mut j, "bed_temp", spool.bed_temp);
+            j.push(',');
+            field_f32_prec(&mut j, "density", spool.density, 2);
+            j.push(',');
+            field_f32_prec(&mut j, "diameter_mm", spool.diameter_mm, 2);
+            let _ = write!(j, ",\"write_protected\":{}", spool.write_protected);
             j.push('}');
         }
         None => j.push_str("null"),
@@ -459,19 +564,17 @@ fn tag_data_json(j: &mut String, d: &TagData) {
 
 /// `Content-Length` of a request head, 0 without one.
 fn content_length(head: &[u8]) -> usize {
-    crate::json::text(head)
-        .split("\r\n")
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.trim().eq_ignore_ascii_case("content-length").then(|| value.trim().parse().ok())?
-        })
-        .unwrap_or(0)
+    header_value(head, "content-length").and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 fn field_f32(j: &mut String, name: &str, v: Option<f32>) {
+    field_f32_prec(j, name, v, 1);
+}
+
+fn field_f32_prec(j: &mut String, name: &str, v: Option<f32>, prec: usize) {
     match v {
         Some(v) if v.is_finite() => {
-            let _ = write!(j, "\"{}\":{:.1}", name, v);
+            let _ = write!(j, "\"{}\":{:.*}", name, prec, v);
         }
         _ => {
             let _ = write!(j, "\"{}\":null", name);
@@ -499,6 +602,6 @@ fn field_str(j: &mut String, name: &str, v: Option<&str>) {
     j.push('"');
 }
 
-const PAGE: &[u8] = include_bytes!("../web/index.html");
-const PAGE_JS: &[u8] = include_bytes!("../web/app.js");
-const PAGE_WASM: &[u8] = include_bytes!("../web/app_bg.wasm");
+const PAGE_GZ: &[u8] = include_bytes!("../web/index.html.gz");
+const PAGE_JS_GZ: &[u8] = include_bytes!("../web/app.js.gz");
+const PAGE_WASM_GZ: &[u8] = include_bytes!("../web/app_bg.wasm.gz");

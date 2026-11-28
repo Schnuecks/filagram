@@ -95,10 +95,17 @@ pub fn tick(s: &JsValue, other_busy: bool) {
         }
     }
 
+    let spool = get(s, "spool");
+    let write_protected = spool.is_object() && get(&spool, "write_protected").as_bool() == Some(true);
     button("f_fromspoolman").set_disabled(busy() || other_busy);
-    button("f_write").set_disabled(busy() || other_busy || tag.is_none());
+    button("f_write").set_disabled(busy() || other_busy || tag.is_none() || write_protected);
     if tag.is_none() && !busy() {
         set_text("f_tagnote", "Zum Schreiben eine Spule mit Tag auflegen.");
+    } else if write_protected && !busy() {
+        set_text(
+            "f_tagnote",
+            "Dieser Tag ist schreibgeschützt (Hersteller-Tag). Das Restgewicht oben kann trotzdem gespeichert werden.",
+        );
     } else {
         set_text("f_tagnote", "");
     }
@@ -119,13 +126,23 @@ fn from_tag() {
     set_value("f_brand", &text(&p, "brand").unwrap_or_default());
     set_value("f_name", &text(&p, "material_name").unwrap_or_default());
     set_value("f_type", &text(&p, "material_type").unwrap_or_default());
-    if let Some(color) = text(&p, "color") {
-        set_value("f_color", crate::prefix(&color, 7));
-        COLOR_SET.set(true);
+    match text(&p, "color") {
+        Some(color) => {
+            set_value("f_color", crate::prefix(&color, 7));
+            COLOR_SET.set(true);
+        }
+        None => {
+            set_value("f_color", "#808080");
+            COLOR_SET.set(false);
+        }
     }
     set_number("f_full", num(&p, "full_g"));
     set_number("f_empty", num(&p, "container_g"));
     set_number("f_rest", num(&p, "tag_remaining_g"));
+    set_number("f_print", num(&p, "print_temp"));
+    set_number("f_bed", num(&p, "bed_temp"));
+    set_value("f_density", &num(&p, "density").map(|v| format!("{v}")).unwrap_or_default());
+    set_value("f_diameter", &num(&p, "diameter_mm").map(|v| format!("{v}")).unwrap_or_else(|| "1.75".into()));
     suggest();
     set_text("formnote", "Vom Tag übernommen.");
 }
@@ -140,7 +157,10 @@ fn apply(d: &JsValue) {
             set_value("f_color", crate::prefix(&color, 7));
             COLOR_SET.set(true);
         }
-        None => COLOR_SET.set(false),
+        None => {
+            set_value("f_color", "#808080");
+            COLOR_SET.set(false);
+        }
     }
     let full = num(d, "full_g");
     set_number("f_full", full);
@@ -148,12 +168,8 @@ fn apply(d: &JsValue) {
     set_number("f_rest", full.map(|f| (f - num(d, "consumed_g").unwrap_or(0.0)).max(0.0)));
     set_number("f_print", num(d, "print_temp"));
     set_number("f_bed", num(d, "bed_temp"));
-    if let Some(v) = num(d, "density") {
-        set_value("f_density", &format!("{v}"));
-    }
-    if let Some(v) = num(d, "diameter_mm") {
-        set_value("f_diameter", &format!("{v}"));
-    }
+    set_value("f_density", &num(d, "density").map(|v| format!("{v}")).unwrap_or_default());
+    set_value("f_diameter", &num(d, "diameter_mm").map(|v| format!("{v}")).unwrap_or_else(|| "1.75".into()));
     suggest();
 }
 
@@ -301,6 +317,9 @@ pub fn program_note(result: Option<&str>, remaining: Option<f64>) -> String {
         },
         Some("pending") => "Wird geschrieben … Spule nicht bewegen.".into(),
         Some("no_tag" | "tag_gone") => "Kein Tag auf der Waage.".into(),
+        Some("write_protected") => {
+            "Der Tag ist schreibgeschützt (Hersteller-Tag). Nur das Restgewicht kann gespeichert werden.".into()
+        }
         Some("does_not_fit") => "Die Daten passen nicht auf den Tag.".into(),
         Some("no_reader") => "NFC-Leser nicht verfügbar.".into(),
         Some("read_failed") => "Tag konnte nicht gelesen werden.".into(),
