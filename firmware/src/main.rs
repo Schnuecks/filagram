@@ -92,10 +92,10 @@ const STARTUP_MS: u32 = 500;
 /// Marks the settings record at the start of the nvs partition ("SPS1"). The firmware
 /// keeps its own record there; nothing else on the board uses that partition.
 const SETTINGS_MAGIC: u32 = 0x5350_5331;
-const HEAP_SIZE: usize = 48 * 1024;
+const HEAP_SIZE: usize = 96 * 1024;
 /// Wi-Fi buffers; RAM the bootloader used and hands back.
 const WIFI_HEAP_SIZE: usize = 64 * 1024;
-const NET_STACK_SIZE: usize = 16 * 1024;
+const NET_STACK_SIZE: usize = 24 * 1024;
 /// Below the empty spool by more than this, the scale and the tag do not fit together.
 const FILAMENT_TOLERANCE_G: f32 = 20.0;
 /// Largest tag memory read out; an ICODE SLIX2 holds 320 bytes.

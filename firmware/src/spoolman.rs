@@ -1,4 +1,5 @@
-//! Reports to Spoolman (<https://github.com/Donkie/Spoolman>) over plain HTTP, on the second core.
+//! Reports to Spoolman (<https://github.com/Donkie/Spoolman>) over HTTP or HTTPS (TLS 1.3),
+//! on the second core.
 //!
 //! A tag laid on the scale goes to `POST /api/v1/tag/scan` with its whole memory; Spoolman
 //! decodes the OpenPrintTag data itself, answers with the spool the tag is linked to and
@@ -11,8 +12,9 @@
 //! the scale loop writes to the tag as a whole.
 //!
 //! The address comes from the settings (`settings.rs`), either an IPv4 address or a hostname
-//! (resolved via DNS), with an optional port. The requests are HTTP/1.0, so no answer comes
-//! chunked.
+//! (resolved via DNS), with optional `http://` or `https://`, port, and reverse-proxy base
+//! path. HTTPS uses TLS 1.3 (`embedded-tls`) with SNI and skips CA verification so LAN /
+//! homelab certificates work without a root store or RTC clock.
 
 use alloc::format;
 use alloc::string::String;
@@ -24,7 +26,10 @@ use embassy_net::tcp::TcpSocket;
 use embassy_net::{IpAddress, IpEndpoint, Ipv4Address, Stack};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_io_async::Write as _;
+use embedded_tls::{Aes128GcmSha256, TlsConfig, TlsConnection, TlsContext, UnsecureProvider};
+use esp_hal::rng::Rng;
 use esp_println::print;
+use rand_core::{CryptoRng, RngCore};
 
 use crate::json;
 use crate::state::{self, FillResult, Lookup, MeasureRequest, ScanRequest, WriteResult};
@@ -32,8 +37,11 @@ use crate::tagdata::{self, TagData};
 
 /// How often the task looks for work from the scale loop.
 const POLL_MS: u64 = 250;
-const TIMEOUT_S: u64 = 5;
+const TIMEOUT_S: u64 = 10;
 const DNS_TIMEOUT_S: u64 = 4;
+/// TLS 1.3 record buffers (allocated on the heap only for the duration of an HTTPS request).
+const TLS_READ_BUF: usize = 16_640;
+const TLS_WRITE_BUF: usize = 4_096;
 /// While the tag on the scale is not linked, Spoolman is asked this often whether it is now.
 const RECHECK_S: u64 = 5;
 /// A tag read right after start waits this long for the network.
@@ -52,17 +60,24 @@ macro_rules! line {
     }};
 }
 
-/// Parsed HTTP target for Spoolman: host (for the `Host` header and DNS) and port.
+/// Parsed HTTP/HTTPS target for Spoolman: scheme, host (for `Host`/SNI/DNS), port and base path.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Target {
+    pub https: bool,
     pub host: String,
     pub port: u16,
+    pub base_path: String,
     pub ip: Option<Ipv4Address>,
 }
 
 impl Target {
+    fn scheme(&self) -> &'static str {
+        if self.https { "https" } else { "http" }
+    }
+
     fn host_header(&self) -> String {
-        if self.port == 80 { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
+        let default_port = if self.https { 443 } else { 80 };
+        if self.port == default_port { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
     }
 }
 
@@ -71,20 +86,34 @@ pub fn target() -> Option<Target> {
     crate::settings::spoolman_url().as_deref().and_then(parse_address)
 }
 
-/// `http://192.168.1.2:7912`, `http://spoolman.home.lan:7912` or `192.168.1.2`, with or
-/// without a trailing slash. HTTPS is rejected cleanly.
+/// Parses `https://spoolman.example.com`, `https://home.lan:8443/spoolman`,
+/// `http://192.168.1.2:7912` or `192.168.1.2`, with or without a trailing slash.
 pub fn parse_address(url: &str) -> Option<Target> {
     let trimmed = url.trim();
-    if trimmed.starts_with("https://") {
+    let (https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = trimmed.strip_prefix("http://") {
+        (false, r)
+    } else if trimmed.contains("://") {
+        return None;
+    } else {
+        (false, trimmed)
+    };
+    let (authority, raw_path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    let base_path = raw_path.trim_end_matches('/');
+    if base_path.bytes().any(|b| b <= 0x20 || b == b'?' || b == b'#') {
         return None;
     }
-    let rest = trimmed.strip_prefix("http://").unwrap_or(trimmed).trim_end_matches('/');
-    if rest.is_empty() || rest.contains('/') {
+    if authority.is_empty() {
         return None;
     }
-    let (host, port) = match rest.split_once(':') {
+    let default_port = if https { 443 } else { 80 };
+    let (host, port) = match authority.split_once(':') {
         Some((host, port)) => (host, port.parse::<u16>().ok().filter(|&p| p > 0)?),
-        None => (rest, 80),
+        None => (authority, default_port),
     };
     if host.is_empty()
         || host.len() > 128
@@ -95,7 +124,7 @@ pub fn parse_address(url: &str) -> Option<Target> {
         return None;
     }
     let ip = parse_ipv4(host);
-    Some(Target { host: String::from(host), port, ip })
+    Some(Target { https, host: String::from(host), port, base_path: String::from(base_path), ip })
 }
 
 fn parse_ipv4(host: &str) -> Option<Ipv4Address> {
@@ -132,7 +161,7 @@ pub async fn task(stack: Stack<'static>) {
         let server = target();
         if server != reported {
             match &server {
-                Some(s) => line!("SPOOLMAN: reporting to http://{}", s.host_header()),
+                Some(s) => line!("SPOOLMAN: reporting to {}://{}{}", s.scheme(), s.host_header(), s.base_path),
                 None => line!("SPOOLMAN: no address set, the station leaves Spoolman alone"),
             }
             reported = server.clone();
@@ -360,8 +389,35 @@ async fn lookup(stack: Stack<'static>, server: &Target, uid: &[u8; 8], body: &st
     }
 }
 
-/// One request with a JSON body; returns the status and the length of the body start
-/// copied to `answer`.
+/// Hardware TRNG adapter for `embedded-tls` (`rand_core 0.6`).
+struct EspRng(Rng);
+
+impl RngCore for EspRng {
+    fn next_u32(&mut self) -> u32 {
+        self.0.random()
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        (u64::from(self.0.random()) << 32) | u64::from(self.0.random())
+    }
+
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        for chunk in dest.chunks_mut(4) {
+            let bytes = self.0.random().to_le_bytes();
+            chunk.copy_from_slice(&bytes[..chunk.len()]);
+        }
+    }
+
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        self.fill_bytes(dest);
+        Ok(())
+    }
+}
+
+impl CryptoRng for EspRng {}
+
+/// One HTTP or HTTPS (TLS 1.3) request with a JSON body; returns the status and the length
+/// of the response body copied to the start of `answer`.
 async fn request(
     stack: Stack<'static>,
     server: &Target,
@@ -372,28 +428,56 @@ async fn request(
 ) -> Result<(u16, usize), &'static str> {
     let endpoint = resolve(stack, server).await?;
     // On the heap: buffers inside the future overflowed the stack of the second core
-    let mut rx = vec![0u8; 1024];
-    let mut tx = vec![0u8; 1024];
+    let mut rx = vec![0u8; 2048];
+    let mut tx = vec![0u8; 2048];
     let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
     socket.set_timeout(Some(Duration::from_secs(TIMEOUT_S)));
     socket.connect(endpoint).await.map_err(|_| "no connection")?;
     let mut head = String::new();
     let _ = write!(
         head,
-        "{} {} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\n\r\n",
+        "{} {}{} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         method,
+        server.base_path,
         path,
         server.host_header(),
         body.len()
     );
+
+    let len = if server.https {
+        request_tls(socket, server, head.as_bytes(), body.as_bytes(), answer).await?
+    } else {
+        request_plain(socket, head.as_bytes(), body.as_bytes(), answer).await?
+    };
+
+    let answer = &mut answer[..len];
+    let status = answer
+        .get(9..12)
+        .filter(|_| answer.starts_with(b"HTTP/1."))
+        .and_then(|s| core::str::from_utf8(s).ok())
+        .and_then(|s| s.parse().ok())
+        .ok_or("no HTTP answer")?;
+    let start = answer.windows(4).position(|w| w == b"\r\n\r\n").map_or(len, |p| p + 4);
+    let chunked = is_chunked(&answer[..start]);
+    answer.copy_within(start.., 0);
+    let body_len = len - start;
+    let body_len = if chunked { dechunk_in_place(&mut answer[..body_len]) } else { body_len };
+    Ok((status, body_len))
+}
+
+async fn request_plain(
+    mut socket: TcpSocket<'_>,
+    head: &[u8],
+    body: &[u8],
+    answer: &mut [u8],
+) -> Result<usize, &'static str> {
     let sent = async {
-        socket.write_all(head.as_bytes()).await?;
-        socket.write_all(body.as_bytes()).await?;
+        socket.write_all(head).await?;
+        socket.write_all(body).await?;
         socket.flush().await
     };
     sent.await.map_err(|_| "send failed")?;
 
-    // Status line and headers, then as much of the body as fits
     let mut len = 0;
     while len < answer.len() {
         match socket.read(&mut answer[len..]).await {
@@ -404,16 +488,89 @@ async fn request(
     }
     socket.abort();
     let _ = socket.flush().await;
-    let answer = &mut answer[..len];
-    let status = answer
-        .get(9..12)
-        .filter(|_| answer.starts_with(b"HTTP/1."))
-        .and_then(|s| core::str::from_utf8(s).ok())
-        .and_then(|s| s.parse().ok())
-        .ok_or("no HTTP answer")?;
-    let start = answer.windows(4).position(|w| w == b"\r\n\r\n").map_or(len, |p| p + 4);
-    answer.copy_within(start.., 0);
-    Ok((status, len - start))
+    Ok(len)
+}
+
+async fn request_tls(
+    socket: TcpSocket<'_>,
+    server: &Target,
+    head: &[u8],
+    body: &[u8],
+    answer: &mut [u8],
+) -> Result<usize, &'static str> {
+    let mut read_buf = vec![0u8; TLS_READ_BUF];
+    let mut write_buf = vec![0u8; TLS_WRITE_BUF];
+    let mut config = TlsConfig::new().enable_rsa_signatures().with_alpn(&[b"http/1.1"]);
+    // RFC 6066 forbids literal IP addresses in SNI; send SNI for hostnames so reverse proxies route cleanly
+    if server.ip.is_none() {
+        config = config.with_server_name(&server.host);
+    }
+    let mut tls = TlsConnection::new(socket, &mut read_buf, &mut write_buf);
+    with_timeout(
+        Duration::from_secs(TIMEOUT_S),
+        tls.open(TlsContext::new(&config, UnsecureProvider::new::<Aes128GcmSha256>(EspRng(Rng::new())))),
+    )
+    .await
+    .map_err(|_| "tls timeout")?
+    .map_err(|_| "tls handshake failed")?;
+
+    for slice in [head, body] {
+        let mut rem = slice;
+        while !rem.is_empty() {
+            let n = tls.write(rem).await.map_err(|_| "tls send failed")?;
+            if n == 0 {
+                return Err("tls send failed");
+            }
+            rem = &rem[n..];
+        }
+    }
+    tls.flush().await.map_err(|_| "tls send failed")?;
+
+    let mut len = 0;
+    while len < answer.len() {
+        match tls.read(&mut answer[len..]).await {
+            Ok(0) => break,
+            Ok(n) => len += n,
+            Err(_) => break,
+        }
+    }
+    if let Ok(mut socket) = tls.close().await {
+        socket.abort();
+        let _ = socket.flush().await;
+    }
+    Ok(len)
+}
+
+fn is_chunked(head: &[u8]) -> bool {
+    json::text(head).split("\r\n").skip(1).any(|line| {
+        let Some((name, val)) = line.split_once(':') else { return false };
+        name.trim().eq_ignore_ascii_case("transfer-encoding")
+            && val.split(',').any(|part| part.trim().eq_ignore_ascii_case("chunked"))
+    })
+}
+
+/// Decodes HTTP/1.1 chunked transfer encoding in place (for reverse proxies that chunk even on HTTP/1.0).
+fn dechunk_in_place(buf: &mut [u8]) -> usize {
+    let mut read = 0;
+    let mut write = 0;
+    while read < buf.len() {
+        let Some(crlf) = buf[read..].windows(2).position(|w| w == b"\r\n") else { break };
+        let size_str = json::text(&buf[read..read + crlf]);
+        let hex = size_str.split(';').next().unwrap_or("").trim();
+        let Ok(chunk_len) = usize::from_str_radix(hex, 16) else { break };
+        read += crlf + 2;
+        if chunk_len == 0 {
+            break;
+        }
+        let avail = chunk_len.min(buf.len().saturating_sub(read));
+        buf.copy_within(read..read + avail, write);
+        write += avail;
+        read += avail;
+        if buf.get(read..read + 2) == Some(b"\r\n") {
+            read += 2;
+        }
+    }
+    write
 }
 
 /// Standard base64 with padding.

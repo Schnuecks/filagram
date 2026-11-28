@@ -9,128 +9,441 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f6f4f'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%23fff' stroke-width='6'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23fff'/%3E%3C/svg%3E">
 <title>Spoolstation</title>
 <style>
-:root { --bg: #f6f6f4; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e3de; --accent: #2f6f4f; --warn: #b4690e; }
+:root {
+  --bg: #f3f4f2;
+  --card: #ffffff;
+  --surface: #f7f8f6;
+  --text: #181918;
+  --muted: #666863;
+  --line: #e4e6e1;
+  --accent: #2c7a57;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(44, 122, 87, .12);
+  --warn: #b4690e;
+  --warn-soft: rgba(180, 105, 14, .12);
+  --danger: #b9382c;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 4px 12px rgba(0, 0, 0, .03);
+}
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #161615; --card: #20201e; --text: #ececea; --muted: #9a9a94; --line: #34342f; --accent: #6fbf94; --warn: #e09f3e; }
+  :root {
+    --bg: #111211;
+    --card: #1a1b19;
+    --surface: #222421;
+    --text: #f0f1ee;
+    --muted: #989b94;
+    --line: #2c2e2a;
+    --accent: #5bbf8f;
+    --accent-text: #0d1912;
+    --accent-soft: rgba(91, 191, 143, .14);
+    --warn: #e0a043;
+    --warn-soft: rgba(224, 160, 67, .14);
+    --danger: #e26d61;
+    --shadow: none;
+  }
 }
 * { box-sizing: border-box; }
-body { margin: 0; font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-main { max-width: 520px; margin: 0 auto; padding: 16px; }
-h1 { font-size: 18px; font-weight: 600; margin: 4px 0 16px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
-.big { font-size: 44px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.unit { font-size: 20px; color: var(--muted); margin-left: 4px; }
-.label { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
-table { width: 100%; border-collapse: collapse; }
-td { padding: 4px 0; vertical-align: top; }
-td:first-child { color: var(--muted); width: 45%; }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-.bar { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin-top: 8px; }
-.bar > div { height: 100%; background: var(--accent); width: 0; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(128,128,128,.25); transition: width .25s ease; }
-.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); vertical-align: -1px; margin-right: 6px; }
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+body {
+  margin: 0;
+  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+main { max-width: 680px; margin: 0 auto; padding: 18px 16px 32px; }
+
+/* Header */
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand svg { width: 28px; height: 28px; flex: none; }
+h1 { font-size: 19px; font-weight: 650; letter-spacing: -.01em; margin: 0; }
+.pill {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Cards & Grid */
+.hero {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+@media (max-width: 560px) {
+  .hero { grid-template-columns: 1fr; }
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow);
+}
+.hero .card {
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  margin-bottom: 6px;
+}
+.metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.big {
+  font-size: 42px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+.unit { font-size: 18px; font-weight: 500; color: var(--muted); margin-left: 3px; }
+.sub { color: var(--muted); font-size: 13px; margin-top: 6px; min-height: 18px; }
+.note { color: var(--muted); font-size: 13px; margin-top: 8px; }
+.note:empty { display: none; }
+
+/* Progress Bar & Badges */
+.bar {
+  height: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 12px;
+}
+.bar > div {
+  height: 100%;
+  background: var(--accent);
+  width: 0;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .22);
+  transition: width .25s ease, background-color .25s ease;
+}
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
 .dot.ok { background: var(--accent); }
 .dot.wait { background: var(--warn); }
-.metric { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.badge { font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
-.badge.ok { color: var(--accent); border-color: var(--accent); }
-.badge.warn { color: var(--warn); border-color: var(--warn); }
-.foot { color: var(--muted); font-size: 13px; }
-.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
-.check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; margin-top: 8px; }
+.badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.badge.ok { color: var(--accent); background: var(--accent-soft); }
+.badge.warn { color: var(--warn); background: var(--warn-soft); }
+
+/* Actions & Controls */
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
 .check input { margin: 0; accent-color: var(--accent); }
-button { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
-button:disabled { opacity: .5; cursor: default; }
-details.card > summary { cursor: pointer; list-style: none; margin-bottom: 0; }
+button {
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s, opacity .15s;
+  white-space: nowrap;
+}
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:active:not(:disabled) { transform: translateY(0.5px); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+button.primary:hover:not(:disabled) { opacity: .9; border-color: var(--accent); }
+button.danger { color: var(--danger); }
+button.danger:hover:not(:disabled) { border-color: var(--danger); }
+
+/* Spool Details Table */
+table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+tr { border-bottom: 1px solid var(--line); }
+tr:last-child { border-bottom: 0; }
+td { padding: 8px 0; vertical-align: middle; font-size: 14px; }
+td:first-child { color: var(--muted); width: 40%; }
+td:last-child { text-align: right; font-weight: 500; }
+a { color: var(--accent); text-decoration: none; font-weight: 600; }
+a:hover { text-decoration: underline; }
+.swatch {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  vertical-align: -2px;
+  margin-right: 7px;
+}
+
+/* Collapsible Cards & Forms */
+details.card { padding: 0; overflow: hidden; }
+details.card > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 15px 18px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
 details.card > summary::-webkit-details-marker { display: none; }
-details.card > summary::after { content: " ▸"; }
-details.card[open] > summary::after { content: " ▾"; }
-details.card[open] > summary { margin-bottom: 8px; }
-.form { display: grid; grid-template-columns: 45% 1fr; gap: 8px 12px; align-items: center; }
-.form label { color: var(--muted); font-size: 14px; }
-.form input, .form select { font: inherit; font-size: 15px; width: 100%; min-width: 0; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
-.form input[type=color] { padding: 2px; height: 34px; }
-.form .with { display: flex; gap: 6px; }
+details.card > summary::after {
+  content: "▸";
+  font-size: 13px;
+  color: var(--muted);
+  transition: transform .15s ease;
+}
+details.card[open] > summary {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+details.card[open] > summary::after { transform: rotate(90deg); }
+.panel { padding: 16px 18px 18px; }
+.section {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--muted);
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.form {
+  display: grid;
+  grid-template-columns: 38% 1fr;
+  gap: 10px 12px;
+  align-items: center;
+}
+@media (max-width: 460px) {
+  .form { grid-template-columns: 1fr; gap: 6px; }
+  .form label { margin-top: 4px; }
+}
+.form label { color: var(--muted); font-size: 13.5px; }
+.form input, .form select {
+  font: inherit;
+  font-size: 14.5px;
+  height: 36px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+.form input:focus, .form select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.form input[type=color] { padding: 3px 4px; cursor: pointer; }
+.form .with { display: flex; gap: 6px; align-items: center; }
 .form .with button { flex: none; }
 .form .wide { grid-column: 1 / -1; }
-.buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
-hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.kv { font-size: 14px; font-weight: 500; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.buttons .spacer { margin-right: auto; }
+.hint { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.hint:empty { display: none; }
 </style>
 </head>
 <body>
 <main>
-<h1>Spoolstation</h1>
-<div class="card">
-  <div class="label">Waage</div>
-  <div><span class="big" id="weight">–</span><span class="unit">g</span></div>
-  <div class="row"><div class="foot" id="spread"></div><button id="tare">Nullpunkt setzen</button></div>
-  <div class="foot" id="tarenote"></div>
-</div>
-<div class="card" id="spoolcard">
-  <div class="label">Filament</div>
-  <div class="metric">
-    <div><span class="big" id="filament">–</span><span class="unit">g</span></div>
-    <span id="delta" hidden></span>
+<header>
+  <div class="brand">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true">
+      <rect width="64" height="64" rx="15" fill="var(--accent)"/>
+      <circle cx="32" cy="32" r="19" fill="none" stroke="var(--accent-text)" stroke-width="5.5"/>
+      <circle cx="32" cy="32" r="6.5" fill="var(--accent-text)"/>
+    </svg>
+    <h1>Spoolstation</h1>
   </div>
-  <div class="bar"><div id="bar"></div></div>
-  <div class="row"><div class="foot" id="filamentnote">Keine Spule mit Tag erkannt.</div><button id="write" disabled>Gewicht speichern</button></div>
-  <label class="check"><input type="checkbox" id="fastwrite"> Restgewicht ohne Nachfrage speichern</label>
-  <div class="foot" id="writenote"></div>
-  <div class="foot" id="spoolmannote"></div>
-</div>
-<div class="card">
-  <div class="label">Spule</div>
+  <div class="pill" id="foot">Verbindung …</div>
+</header>
+
+<section class="hero">
+  <div class="card">
+    <div>
+      <div class="label">Waage (Brutto)</div>
+      <div class="metric"><div><span class="big" id="weight">–</span><span class="unit">g</span></div></div>
+      <div class="sub" id="spread"></div>
+    </div>
+    <div>
+      <div class="actions">
+        <span class="hint">Leerer Teller = 0 g</span>
+        <button id="tare" type="button">Nullpunkt setzen</button>
+      </div>
+      <div class="note" id="tarenote"></div>
+    </div>
+  </div>
+
+  <div class="card" id="spoolcard">
+    <div>
+      <div class="label">Filament (Netto)</div>
+      <div class="metric">
+        <div><span class="big" id="filament">–</span><span class="unit">g</span></div>
+        <span id="delta" hidden></span>
+      </div>
+      <div class="bar"><div id="bar"></div></div>
+      <div class="sub" id="filamentnote">Keine Spule mit Tag erkannt.</div>
+    </div>
+    <div>
+      <div class="actions">
+        <label class="check"><input type="checkbox" id="fastwrite"> ohne Nachfrage</label>
+        <button id="write" class="primary" type="button" disabled>Gewicht speichern</button>
+      </div>
+      <div class="note" id="writenote"></div>
+      <div class="note" id="spoolmannote"></div>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="label">Erkannte Spule</div>
   <table id="spool"><tr><td>Tag</td><td>–</td></tr></table>
-</div>
+</section>
+
 <details class="card" id="tagcard">
   <summary class="label" id="tagsummary">Tag beschreiben</summary>
-  <div class="form">
-    <label for="f_tpl">Vorlage</label>
-    <div class="with">
-      <select id="f_tpl"><option value="">Vorlage wählen …</option></select>
-      <button id="f_tplsave" type="button">Merken</button>
-      <button id="f_tpldel" type="button" title="Vorlage löschen" hidden>✕</button>
+  <div class="panel">
+    <div class="form">
+      <div class="section">Vorlage</div>
+      <label for="f_tpl">Gespeichert</label>
+      <div class="with">
+        <select id="f_tpl"><option value="">Vorlage wählen …</option></select>
+        <button id="f_tplsave" type="button">Merken</button>
+        <button id="f_tpldel" class="danger" type="button" title="Vorlage löschen" hidden>✕</button>
+      </div>
+
+      <div class="section">Material</div>
+      <label for="f_brand">Hersteller</label><input id="f_brand" autocomplete="off">
+      <label for="f_name">Material</label><input id="f_name" autocomplete="off" placeholder="z. B. PLA+ Light Brown">
+      <label for="f_type">Typ</label><select id="f_type"></select>
+      <label for="f_color">Farbe</label><input id="f_color" type="color" value="#808080">
+
+      <div class="section">Gewichte</div>
+      <label for="f_full">Füllgewicht (g)</label><input id="f_full" type="number" min="0" step="1" inputmode="numeric" placeholder="1000">
+      <label for="f_empty">Leerspule (g)</label>
+      <div class="with"><input id="f_empty" type="number" min="0" step="1" inputmode="numeric"><button id="f_weigh" type="button">Wiegen</button></div>
+      <div class="hint wide with" style="justify-content:space-between"><span id="f_suggest"></span><button id="f_usesuggest" type="button" hidden>Übernehmen</button></div>
+      <label for="f_rest">Filament übrig (g)</label>
+      <div class="with"><input id="f_rest" type="number" min="0" step="1" inputmode="numeric" placeholder="voll"><button id="f_fromscale" type="button">Von der Waage</button></div>
+
+      <div class="section">Druckparameter</div>
+      <label for="f_print">Drucktemperatur (°C)</label><input id="f_print" type="number" min="0" step="1" inputmode="numeric">
+      <label for="f_bed">Betttemperatur (°C)</label><input id="f_bed" type="number" min="0" step="1" inputmode="numeric">
+      <label for="f_density">Dichte (g/cm³)</label><input id="f_density" type="number" min="0" step="0.01" inputmode="decimal">
+      <label for="f_diameter">Durchmesser (mm)</label><input id="f_diameter" type="number" min="0" step="0.01" inputmode="decimal" value="1.75">
     </div>
-    <label for="f_brand">Hersteller</label><input id="f_brand" autocomplete="off">
-    <label for="f_name">Material</label><input id="f_name" autocomplete="off" placeholder="z. B. PLA+ Light Brown">
-    <label for="f_type">Typ</label><select id="f_type"></select>
-    <label for="f_color">Farbe</label><input id="f_color" type="color" value="#808080">
-    <label for="f_full">Füllgewicht (g)</label><input id="f_full" type="number" min="0" step="1" inputmode="numeric" placeholder="1000">
-    <label for="f_empty">Leerspule (g)</label><div class="with"><input id="f_empty" type="number" min="0" step="1" inputmode="numeric"><button id="f_weigh" type="button">Wiegen</button></div>
-    <div class="foot wide with" style="justify-content:space-between;align-items:center"><span id="f_suggest"></span><button id="f_usesuggest" type="button" hidden>Übernehmen</button></div>
-    <label for="f_rest">Filament übrig (g)</label><div class="with"><input id="f_rest" type="number" min="0" step="1" inputmode="numeric" placeholder="voll"><button id="f_fromscale" type="button">Von der Waage</button></div>
-    <label for="f_print">Drucktemperatur (°C)</label><input id="f_print" type="number" min="0" step="1" inputmode="numeric">
-    <label for="f_bed">Betttemperatur (°C)</label><input id="f_bed" type="number" min="0" step="1" inputmode="numeric">
-    <label for="f_density">Dichte (g/cm³)</label><input id="f_density" type="number" min="0" step="0.01" inputmode="decimal">
-    <label for="f_diameter">Durchmesser (mm)</label><input id="f_diameter" type="number" min="0" step="0.01" inputmode="decimal" value="1.75">
+    <div class="buttons">
+      <button id="f_clear" class="spacer" type="button">Leeren</button>
+      <button id="f_fromtag" type="button">Vom Tag</button>
+      <button id="f_fromspoolman" type="button" hidden>Aus Spoolman</button>
+      <button id="f_write" class="primary" type="button" disabled>Auf Tag schreiben</button>
+    </div>
+    <div class="note" id="f_tagnote"></div>
+    <div class="note" id="formnote"></div>
   </div>
-  <div class="buttons"><button id="f_clear" type="button">Leeren</button><button id="f_fromtag" type="button">Vom Tag übernehmen</button><button id="f_fromspoolman" type="button" hidden>Aus Spoolman übernehmen</button><button id="f_write" type="button" disabled>Auf Tag schreiben</button></div>
-  <div class="foot" id="f_tagnote"></div>
-  <div class="foot" id="formnote"></div>
 </details>
+
 <details class="card" id="settingscard">
   <summary class="label">Einstellungen</summary>
-  <div class="form">
-    <label>WLAN</label><span id="s_ssid">–</span>
-    <label>IP-Adresse</label><span id="s_ip">–</span>
-    <label>Firmware</label><code id="s_version">–</code>
-    <div class="foot wide">Das WLAN wird über USB eingerichtet, auf der Installationsseite der Station. Im Netz erreichbar unter <code>http://spoolstation.local/</code>.</div>
-    <label for="s_spoolman">Spoolman</label><input id="s_spoolman" autocomplete="off" placeholder="http://192.168.1.10:7912">
-    <div class="foot wide">Leer lassen, wenn kein Spoolman genutzt wird. IP-Adresse oder Hostname mit Port, ohne HTTPS.</div>
+  <div class="panel">
+    <div class="form">
+      <div class="section">Station</div>
+      <label>WLAN</label><span class="kv" id="s_ssid">–</span>
+      <label>IP-Adresse</label><span class="kv" id="s_ip">–</span>
+      <label>Firmware</label><div><code id="s_version">–</code></div>
+      <div class="hint wide">Erreichbar unter <code>http://spoolstation.local/</code>. WLAN wird bei Bedarf über USB (Installationsseite) geändert.</div>
+
+      <div class="section">Spoolman</div>
+      <label for="s_spoolman">Adresse</label>
+      <div class="with"><input id="s_spoolman" autocomplete="off" placeholder="https://spoolman.example.com"><button id="s_save" type="button">Speichern</button></div>
+      <div class="hint wide">HTTP oder HTTPS (TLS 1.3), IP oder Hostname (auch mit Pfad). Leer lassen zum Deaktivieren.</div>
+      <div class="note wide" id="s_note"></div>
+
+      <div class="section">Waagen-Kalibrierung</div>
+      <label>Faktor</label>
+      <div class="with" style="justify-content:space-between"><span class="kv" id="s_cal_info">–</span><button id="s_cal_reset" class="danger" type="button" hidden>Zurücksetzen</button></div>
+      <label for="s_cal_grams">Referenzgewicht (g)</label>
+      <div class="with"><input id="s_cal_grams" type="number" min="50" max="5000" step="1" inputmode="numeric" placeholder="1000"><button id="s_calibrate" type="button">Kalibrieren</button></div>
+      <div class="hint wide">Erst leeren Teller tarieren, dann bekanntes Gewicht (50–5000 g) ruhig auflegen und „Kalibrieren“ klicken.</div>
+      <div class="note wide" id="s_cal_note"></div>
+    </div>
   </div>
-  <div class="buttons"><button id="s_save" type="button">Speichern</button></div>
-  <div class="foot" id="s_note"></div>
-  <hr>
-  <div class="form">
-    <label>Kalibrierung</label>
-    <div class="with" style="align-items:center;justify-content:space-between"><span id="s_cal_info">–</span><button id="s_cal_reset" type="button" hidden>Zurücksetzen</button></div>
-    <label for="s_cal_grams">Referenzgewicht (g)</label><div class="with"><input id="s_cal_grams" type="number" min="50" max="5000" step="1" inputmode="numeric" placeholder="1000"><button id="s_calibrate" type="button">Kalibrieren</button></div>
-    <div class="foot wide">Erst leeren Teller tarieren, dann bekanntes Gewicht (ab 50 g, ideal 500–1000 g) ruhig auflegen und „Kalibrieren“ klicken.</div>
-  </div>
-  <div class="foot" id="s_cal_note"></div>
 </details>
-<div class="foot" id="foot">Verbindung wird aufgebaut …</div>
 </main>
 <script type="module">import init from "./app.js"; init();</script>
 </body>

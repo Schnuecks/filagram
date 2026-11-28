@@ -72,7 +72,7 @@ async fn save() {
         }
         Err(e) if e.as_string().as_deref() == Some("HTTP error") => set_text(
             "s_note",
-            "Adresse nicht verstanden: IP-Adresse oder Hostname mit Port, z. B. http://192.168.1.10:7912 (ohne HTTPS).",
+            "Adresse nicht verstanden: z. B. https://spoolman.example.com oder http://192.168.1.10:7912.",
         ),
         Err(_) => set_text("s_note", "Keine Verbindung zur Station."),
     }
