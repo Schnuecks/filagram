@@ -4,13 +4,16 @@
 
 use std::cell::{Cell, RefCell};
 
-use js_sys::{JSON, Object, Reflect};
+use js_sys::{Array, JSON, Object, Reflect};
 use openprinttag::MAIN_FIELDS;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlButtonElement;
 
-use crate::{el, esc, fetch_json, get, grams, num, post_json, set_text, text};
+use crate::{el, esc, fetch_json, get, grams, num, post_json, set_text, storage_get, storage_set, text};
+
+const TEMPLATES_KEY: &str = "spoolstation_templates";
+const MAX_TEMPLATES: usize = 8;
 
 #[path = "../../firmware/src/empty_spools.rs"]
 #[allow(dead_code)]
@@ -39,6 +42,10 @@ pub fn start() {
     el("f_type").set_inner_html(&options);
 
     on_click("tagsummary", opened);
+    on_click("f_clear", clear_form);
+    on_click("f_tplsave", save_template);
+    on_click("f_tpldel", delete_template);
+    on_change("f_tpl", apply_selected_template);
     on_click("f_fromtag", from_tag);
     on_click("f_fromspoolman", || spawn_local(fill()));
     on_click("f_weigh", weigh);
@@ -49,6 +56,7 @@ pub fn start() {
         on_input(id, suggest);
     }
     on_input("f_color", || COLOR_SET.set(true));
+    render_templates("");
 }
 
 /// A tag write or a Spoolman request is under way.
@@ -165,12 +173,161 @@ fn apply(d: &JsValue) {
     let full = num(d, "full_g");
     set_number("f_full", full);
     set_number("f_empty", num(d, "empty_g"));
-    set_number("f_rest", full.map(|f| (f - num(d, "consumed_g").unwrap_or(0.0)).max(0.0)));
+    set_number("f_rest", num(d, "rest_g").or_else(|| full.map(|f| (f - num(d, "consumed_g").unwrap_or(0.0)).max(0.0))));
     set_number("f_print", num(d, "print_temp"));
     set_number("f_bed", num(d, "bed_temp"));
     set_value("f_density", &num(d, "density").map(|v| format!("{v}")).unwrap_or_default());
     set_value("f_diameter", &num(d, "diameter_mm").map(|v| format!("{v}")).unwrap_or_else(|| "1.75".into()));
     suggest();
+}
+
+fn clear_form() {
+    for id in ["f_brand", "f_name", "f_type", "f_full", "f_empty", "f_rest", "f_print", "f_bed", "f_density"] {
+        set_value(id, "");
+    }
+    set_value("f_color", "#808080");
+    COLOR_SET.set(false);
+    set_value("f_diameter", "1.75");
+    set_value("f_tpl", "");
+    el("f_tpldel").set_hidden(true);
+    suggest();
+    set_text("formnote", "Formular geleert.");
+}
+
+fn load_templates() -> Array {
+    storage_get(TEMPLATES_KEY)
+        .and_then(|raw| JSON::parse(&raw).ok())
+        .and_then(|v| v.dyn_into::<Array>().ok())
+        .unwrap_or_default()
+}
+
+fn save_templates(arr: &Array) {
+    if let Ok(json) = JSON::stringify(arr) {
+        storage_set(TEMPLATES_KEY, &String::from(json));
+    }
+}
+
+fn render_templates(selected: &str) {
+    let arr = load_templates();
+    let mut html = String::from(r#"<option value="">Vorlage wählen …</option>"#);
+    for i in 0..arr.length() {
+        let entry = arr.get(i);
+        if let Some(label) = text(&entry, "label") {
+            let sel = if label == selected { " selected" } else { "" };
+            html += &format!(r#"<option value="{0}"{sel}>{0}</option>"#, esc(&label));
+        }
+    }
+    el("f_tpl").set_inner_html(&html);
+    if !selected.is_empty() {
+        set_value("f_tpl", selected);
+    }
+    el("f_tpldel").set_hidden(value("f_tpl").is_empty());
+}
+
+fn save_template() {
+    let label = template_label(&value("f_brand"), &value("f_name"), &value("f_type"));
+    if label.is_empty() {
+        set_text("formnote", "Für eine Vorlage bitte mindestens Hersteller, Material oder Typ eintragen.");
+        return;
+    }
+    let data = form_object(true);
+    let entry = Object::new();
+    let _ = Reflect::set(&entry, &"label".into(), &label.as_str().into());
+    let _ = Reflect::set(&entry, &"data".into(), &data);
+
+    let old = load_templates();
+    let next = Array::new();
+    next.push(&entry);
+    for i in 0..old.length() {
+        if next.length() as usize >= MAX_TEMPLATES {
+            break;
+        }
+        let item = old.get(i);
+        if text(&item, "label").as_deref() != Some(label.as_str()) {
+            next.push(&item);
+        }
+    }
+    save_templates(&next);
+    render_templates(&label);
+    set_text("formnote", &format!("Vorlage „{label}“ gemerkt."));
+}
+
+fn apply_selected_template() {
+    let selected = value("f_tpl");
+    el("f_tpldel").set_hidden(selected.is_empty());
+    if selected.is_empty() {
+        return;
+    }
+    let arr = load_templates();
+    for i in 0..arr.length() {
+        let item = arr.get(i);
+        if text(&item, "label").as_deref() == Some(selected.as_str()) {
+            apply(&get(&item, "data"));
+            set_text("formnote", &format!("Vorlage „{selected}“ geladen."));
+            return;
+        }
+    }
+}
+
+fn delete_template() {
+    let selected = value("f_tpl");
+    if selected.is_empty() {
+        return;
+    }
+    let old = load_templates();
+    let next = Array::new();
+    for i in 0..old.length() {
+        let item = old.get(i);
+        if text(&item, "label").as_deref() != Some(selected.as_str()) {
+            next.push(&item);
+        }
+    }
+    save_templates(&next);
+    render_templates("");
+    set_text("formnote", &format!("Vorlage „{selected}“ gelöscht."));
+}
+
+fn template_label(brand: &str, name: &str, kind: &str) -> String {
+    let parts: Vec<&str> = [brand.trim(), name.trim()].into_iter().filter(|s| !s.is_empty()).collect();
+    if !parts.is_empty() {
+        return parts.join(" ");
+    }
+    kind.trim().into()
+}
+
+fn form_object(for_template: bool) -> Object {
+    let full = number("f_full");
+    let empty = number("f_empty");
+    let rest = number("f_rest");
+    let data = Object::new();
+    let put = |k: &str, v: JsValue| {
+        let _ = Reflect::set(&data, &k.into(), &v);
+    };
+    for (k, id) in [("brand", "f_brand"), ("material_name", "f_name"), ("material_type", "f_type")] {
+        let v = value(id);
+        if !v.trim().is_empty() {
+            put(k, v.trim().into());
+        }
+    }
+    if COLOR_SET.get() {
+        put("color", value("f_color").into());
+    }
+    let numbers = [
+        ("full_g", full),
+        ("empty_g", empty),
+        ("consumed_g", if for_template { None } else { full.zip(rest).map(|(f, r)| (f - r).max(0.0)) }),
+        ("rest_g", if for_template { rest } else { None }),
+        ("density", number("f_density")),
+        ("diameter_mm", number("f_diameter")),
+        ("print_temp", number("f_print")),
+        ("bed_temp", number("f_bed")),
+    ];
+    for (k, v) in numbers {
+        if let Some(v) = v {
+            put(k, v.into());
+        }
+    }
+    data
 }
 
 async fn fill() {
@@ -257,33 +414,7 @@ async fn write() {
     let full = number("f_full");
     let empty = number("f_empty");
     let rest = number("f_rest");
-    let data = Object::new();
-    let put = |k: &str, v: JsValue| {
-        let _ = Reflect::set(&data, &k.into(), &v);
-    };
-    for (k, id) in [("brand", "f_brand"), ("material_name", "f_name"), ("material_type", "f_type")] {
-        let v = value(id);
-        if !v.trim().is_empty() {
-            put(k, v.trim().into());
-        }
-    }
-    if COLOR_SET.get() {
-        put("color", value("f_color").into());
-    }
-    let numbers = [
-        ("full_g", full),
-        ("empty_g", empty),
-        ("consumed_g", full.zip(rest).map(|(f, r)| (f - r).max(0.0))),
-        ("density", number("f_density")),
-        ("diameter_mm", number("f_diameter")),
-        ("print_temp", number("f_print")),
-        ("bed_temp", number("f_bed")),
-    ];
-    for (k, v) in numbers {
-        if let Some(v) = v {
-            put(k, v.into());
-        }
-    }
+    let data = form_object(false);
 
     let name = [value("f_brand"), value("f_name")].join(" ");
     let mut summary = vec![if name.trim().is_empty() { "ohne Namen".to_string() } else { name.trim().to_string() }];
@@ -364,6 +495,12 @@ pub(crate) fn on_input(id: &str, f: impl FnMut() + 'static) {
     c.forget();
 }
 
+fn on_change(id: &str, f: impl FnMut() + 'static) {
+    let c = Closure::<dyn FnMut()>::new(f);
+    el(id).set_onchange(Some(c.as_ref().unchecked_ref()));
+    c.forget();
+}
+
 /// The `value` of an input or select.
 pub(crate) fn value(id: &str) -> String {
     Reflect::get(&el(id), &"value".into()).ok().and_then(|v| v.as_string()).unwrap_or_default()
@@ -394,5 +531,13 @@ mod tests {
         assert_eq!(empty_spool("Polymaker", "PLA", 1000.0), Some((140, 140, 250)));
         assert_eq!(empty_spool("Nobody", "PLA", 1000.0), None);
         assert_eq!(empty_spool("", "PLA", 1000.0), None);
+    }
+
+    #[test]
+    fn template_labels() {
+        assert_eq!(template_label("Prusament", "Galaxy Black", "PLA"), "Prusament Galaxy Black");
+        assert_eq!(template_label("", "Matte Black", "PLA"), "Matte Black");
+        assert_eq!(template_label("", "", "PETG"), "PETG");
+        assert_eq!(template_label("  ", " ", ""), "");
     }
 }

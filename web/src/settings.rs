@@ -22,6 +22,7 @@ pub fn start() {
     on_input("s_spoolman", || DIRTY.set(true));
     on_click("s_save", || spawn_local(save()));
     on_click("s_calibrate", || spawn_local(calibrate()));
+    on_click("s_cal_reset", || spawn_local(reset_calibration()));
 }
 
 pub fn tick(s: &JsValue) {
@@ -33,6 +34,8 @@ pub fn tick(s: &JsValue) {
             None => "keins".into(),
         },
     );
+    set_text("s_ip", &text(s, "ip").unwrap_or_else(|| "–".into()));
+    set_text("s_version", &text(s, "version").unwrap_or_else(|| "–".into()));
     if !DIRTY.get() {
         set_value("s_spoolman", &text(&settings, "spoolman").unwrap_or_default());
     }
@@ -40,6 +43,7 @@ pub fn tick(s: &JsValue) {
         let calibrated = get(&settings, "calibrated").as_bool() == Some(true);
         let tag = if calibrated { "kalibriert" } else { "Standardwert" };
         set_text("s_cal_info", &format!("{cpg:.1} Counts/g ({tag})"));
+        el("s_cal_reset").set_hidden(!calibrated);
     }
 
     let last = get(s, "last_calibrate");
@@ -101,6 +105,21 @@ async fn calibrate() {
         set_text("s_cal_note", "Keine Verbindung zur Station.");
         CAL_FROM.set(None);
         cal_button().set_disabled(false);
+    }
+}
+
+async fn reset_calibration() {
+    let window = web_sys::window().unwrap();
+    if !window
+        .confirm_with_message("Kalibrierung auf den Standardwert (-182,7 Counts/g) zurücksetzen?")
+        .unwrap_or(false)
+    {
+        return;
+    }
+    set_text("s_cal_note", "Wird zurückgesetzt …");
+    match post_json("/api/calibrate/reset", "{}").await {
+        Ok(_) => set_text("s_cal_note", "Kalibrierung auf Standardwert zurückgesetzt."),
+        Err(_) => set_text("s_cal_note", "Keine Verbindung zur Station."),
     }
 }
 

@@ -3,11 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f6f4f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Spoolstation">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f6f4f'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%23fff' stroke-width='6'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23fff'/%3E%3C/svg%3E">
 <title>Spoolstation</title>
 <style>
-:root { --bg: #f6f6f4; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e3de; --accent: #2f6f4f; }
+:root { --bg: #f6f6f4; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e3de; --accent: #2f6f4f; --warn: #b4690e; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #161615; --card: #20201e; --text: #ececea; --muted: #9a9a94; --line: #34342f; --accent: #6fbf94; }
+  :root { --bg: #161615; --card: #20201e; --text: #ececea; --muted: #9a9a94; --line: #34342f; --accent: #6fbf94; --warn: #e09f3e; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
@@ -20,11 +24,22 @@ h1 { font-size: 18px; font-weight: 600; margin: 4px 0 16px; }
 table { width: 100%; border-collapse: collapse; }
 td { padding: 4px 0; vertical-align: top; }
 td:first-child { color: var(--muted); width: 45%; }
-.bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin-top: 8px; }
-.bar > div { height: 100%; background: var(--accent); width: 0; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.bar { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin-top: 8px; }
+.bar > div { height: 100%; background: var(--accent); width: 0; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(128,128,128,.25); transition: width .25s ease; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); vertical-align: -1px; margin-right: 6px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.dot.ok { background: var(--accent); }
+.dot.wait { background: var(--warn); }
+.metric { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.badge { font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
+.badge.ok { color: var(--accent); border-color: var(--accent); }
+.badge.warn { color: var(--warn); border-color: var(--warn); }
 .foot { color: var(--muted); font-size: 13px; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
+.check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; margin-top: 8px; }
+.check input { margin: 0; accent-color: var(--accent); }
 button { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
 details.card > summary { cursor: pointer; list-style: none; margin-bottom: 0; }
@@ -54,9 +69,13 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 </div>
 <div class="card" id="spoolcard">
   <div class="label">Filament</div>
-  <div><span class="big" id="filament">–</span><span class="unit">g</span></div>
+  <div class="metric">
+    <div><span class="big" id="filament">–</span><span class="unit">g</span></div>
+    <span id="delta" hidden></span>
+  </div>
   <div class="bar"><div id="bar"></div></div>
   <div class="row"><div class="foot" id="filamentnote">Keine Spule mit Tag erkannt.</div><button id="write" disabled>Gewicht speichern</button></div>
+  <label class="check"><input type="checkbox" id="fastwrite"> Restgewicht ohne Nachfrage speichern</label>
   <div class="foot" id="writenote"></div>
   <div class="foot" id="spoolmannote"></div>
 </div>
@@ -67,6 +86,12 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 <details class="card" id="tagcard">
   <summary class="label" id="tagsummary">Tag beschreiben</summary>
   <div class="form">
+    <label for="f_tpl">Vorlage</label>
+    <div class="with">
+      <select id="f_tpl"><option value="">Vorlage wählen …</option></select>
+      <button id="f_tplsave" type="button">Merken</button>
+      <button id="f_tpldel" type="button" title="Vorlage löschen" hidden>✕</button>
+    </div>
     <label for="f_brand">Hersteller</label><input id="f_brand" autocomplete="off">
     <label for="f_name">Material</label><input id="f_name" autocomplete="off" placeholder="z. B. PLA+ Light Brown">
     <label for="f_type">Typ</label><select id="f_type"></select>
@@ -80,7 +105,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
     <label for="f_density">Dichte (g/cm³)</label><input id="f_density" type="number" min="0" step="0.01" inputmode="decimal">
     <label for="f_diameter">Durchmesser (mm)</label><input id="f_diameter" type="number" min="0" step="0.01" inputmode="decimal" value="1.75">
   </div>
-  <div class="buttons"><button id="f_fromtag" type="button">Vom Tag übernehmen</button><button id="f_fromspoolman" type="button" hidden>Aus Spoolman übernehmen</button><button id="f_write" type="button" disabled>Auf Tag schreiben</button></div>
+  <div class="buttons"><button id="f_clear" type="button">Leeren</button><button id="f_fromtag" type="button">Vom Tag übernehmen</button><button id="f_fromspoolman" type="button" hidden>Aus Spoolman übernehmen</button><button id="f_write" type="button" disabled>Auf Tag schreiben</button></div>
   <div class="foot" id="f_tagnote"></div>
   <div class="foot" id="formnote"></div>
 </details>
@@ -88,6 +113,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
   <summary class="label">Einstellungen</summary>
   <div class="form">
     <label>WLAN</label><span id="s_ssid">–</span>
+    <label>IP-Adresse</label><span id="s_ip">–</span>
+    <label>Firmware</label><code id="s_version">–</code>
     <div class="foot wide">Das WLAN wird über USB eingerichtet, auf der Installationsseite der Station. Im Netz erreichbar unter <code>http://spoolstation.local/</code>.</div>
     <label for="s_spoolman">Spoolman</label><input id="s_spoolman" autocomplete="off" placeholder="http://192.168.1.10:7912">
     <div class="foot wide">Leer lassen, wenn kein Spoolman genutzt wird. IP-Adresse oder Hostname mit Port, ohne HTTPS.</div>
@@ -96,7 +123,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
   <div class="foot" id="s_note"></div>
   <hr>
   <div class="form">
-    <label>Kalibrierung</label><span id="s_cal_info">–</span>
+    <label>Kalibrierung</label>
+    <div class="with" style="align-items:center;justify-content:space-between"><span id="s_cal_info">–</span><button id="s_cal_reset" type="button" hidden>Zurücksetzen</button></div>
     <label for="s_cal_grams">Referenzgewicht (g)</label><div class="with"><input id="s_cal_grams" type="number" min="50" max="5000" step="1" inputmode="numeric" placeholder="1000"><button id="s_calibrate" type="button">Kalibrieren</button></div>
     <div class="foot wide">Erst leeren Teller tarieren, dann bekanntes Gewicht (ab 50 g, ideal 500–1000 g) ruhig auflegen und „Kalibrieren“ klicken.</div>
   </div>

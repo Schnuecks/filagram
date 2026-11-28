@@ -20,6 +20,9 @@ use web_sys::{HtmlButtonElement, HtmlElement, RequestCache, RequestInit, Respons
 const POLL_MS: i32 = 1000;
 /// The shown weight changes only once the reading is this far from it.
 const HYSTERESIS_G: f64 = 0.7;
+/// Maximum spread in grams accepted as steady for writing to a tag.
+const WRITE_STEADY_G: f64 = 2.0;
+const FAST_WRITE_KEY: &str = "spoolstation_fastwrite";
 
 thread_local! {
     /// Whole grams on display.
@@ -44,6 +47,7 @@ pub fn start() {
     let write = Closure::<dyn FnMut()>::new(|| spawn_local(write()));
     write_button().set_onclick(Some(write.as_ref().unchecked_ref()));
     write.forget();
+    init_fast_write();
     form::start();
     settings::start();
     spawn_local(async {
@@ -61,20 +65,25 @@ async fn tick() -> Result<(), JsValue> {
     let weight = num(&s, "weight_g");
     let w = steady(weight);
     set_text("weight", &grams(w));
-    set_text(
-        "spread",
-        &match (weight, num(&s, "spread_g")) {
-            (Some(_), Some(spread)) => format!("Streuung {spread:.1} g"),
-            _ => String::new(),
-        },
-    );
+    el("spread").set_inner_html(&match (weight, num(&s, "spread_g")) {
+        (Some(_), Some(spread)) if spread <= WRITE_STEADY_G => {
+            format!(r#"<span class="dot ok"></span>ruhig (Streuung {spread:.1} g)"#)
+        }
+        (Some(_), Some(spread)) => {
+            format!(r#"<span class="dot wait"></span>schwingt … (Streuung {spread:.1} g)"#)
+        }
+        _ => String::new(),
+    });
 
     let tag = text(&s, "tag_uid");
     let mut rows = row("Tag", Some(tag.as_deref().map(esc).unwrap_or_else(|| "kein Tag".into())));
     let p = get(&s, "spool");
     if p.is_object() {
-        let color = text(&p, "color")
-            .map(|c| format!(r#"<span class="swatch" style="background:{}"></span>{}"#, esc(prefix(&c, 7)), esc(&c)));
+        let raw_color = text(&p, "color");
+        let hex_color = raw_color.as_deref().and_then(valid_hex_color);
+        let color = raw_color
+            .as_deref()
+            .map(|c| format!(r#"<span class="swatch" style="background:{}"></span>{}"#, esc(prefix(c, 7)), esc(c)));
         let source = match text(&p, "container_source").as_deref() {
             Some("tag") => "vom Tag",
             Some("table") => "aus Leerspulen-Tabelle",
@@ -87,9 +96,11 @@ async fn tick() -> Result<(), JsValue> {
             _ => String::new(),
         };
         let full = num(&p, "full_g");
+        let material_type = text(&p, "material_type");
+        let tag_remaining = num(&p, "tag_remaining_g");
         rows += &row("Hersteller", text(&p, "brand").map(|v| esc(&v)));
         rows += &row("Material", text(&p, "material_name").map(|v| esc(&v)));
-        rows += &row("Typ", text(&p, "material_type").map(|v| esc(&v)));
+        rows += &row("Typ", material_type.as_deref().map(esc));
         rows += &row("Farbe", color);
         rows += &row(
             "Leerspule",
@@ -99,7 +110,7 @@ async fn tick() -> Result<(), JsValue> {
             }),
         );
         rows += &row("Voll", full.map(|v| format!("{} g", grams(Some(v)))));
-        rows += &row("Laut Tag übrig", num(&p, "tag_remaining_g").map(|v| format!("{} g", grams(Some(v)))));
+        rows += &row("Laut Tag übrig", tag_remaining.map(|v| format!("{} g", grams(Some(v)))));
 
         let filament = w.zip(container).map(|(w, c)| w - c);
         WRITABLE.set(match (filament, full) {
@@ -111,31 +122,56 @@ async fn tick() -> Result<(), JsValue> {
             (Some(f), Some(full)) if full != 0.0 => (f / full * 100.0).clamp(0.0, 100.0),
             _ => 0.0,
         };
-        el("bar").style().set_property("width", &format!("{percent}%"))?;
+        let bar = el("bar");
+        bar.style().set_property("width", &format!("{percent}%"))?;
+        bar.style().set_property("background", hex_color.unwrap_or("var(--accent)"))?;
+
+        let delta_el = el("delta");
+        match (filament, tag_remaining) {
+            (Some(f), Some(tr)) if f >= -20.0 => {
+                let (cls, label) = tag_delta(f, tr);
+                delta_el.set_class_name(cls);
+                delta_el.set_text_content(Some(&label));
+                delta_el.set_hidden(false);
+            }
+            _ => delta_el.set_hidden(true),
+        }
+
+        let meters = filament
+            .filter(|&f| f >= 0.0)
+            .and_then(|f| remaining_meters(f, num(&p, "density"), material_type.as_deref(), num(&p, "diameter_mm")));
+        let meter_suffix = meters.map(|m| format!(" · ~{} m", grams(Some(m)))).unwrap_or_default();
         set_text(
             "filamentnote",
             &match (filament, full) {
                 (None, _) => "Leerspulengewicht unbekannt.".into(),
                 (Some(f), _) if f < -20.0 => "Die Waage zeigt weniger als die leere Spule.".into(),
                 (Some(_), Some(full)) if full != 0.0 => {
-                    format!("{} % von {} g", grams(Some(percent)), grams(Some(full)))
+                    format!("{} % von {} g{meter_suffix}", grams(Some(percent)), grams(Some(full)))
                 }
-                _ => String::new(),
+                (Some(_), _) => meters.map(|m| format!("~{} m", grams(Some(m)))).unwrap_or_default(),
             },
         );
     } else {
         WRITABLE.set(None);
         set_text("filament", "–");
-        el("bar").style().set_property("width", "0")?;
+        el("delta").set_hidden(true);
+        let bar = el("bar");
+        bar.style().set_property("width", "0")?;
+        bar.style().set_property("background", "var(--accent)")?;
         set_text(
             "filamentnote",
             if tag.is_some() { "Tag ohne OpenPrintTag-Daten." } else { "Keine Spule mit Tag erkannt." },
         );
     }
     let sm = get(&s, "spoolman");
+    let spoolman_url = text(&get(&s, "settings"), "spoolman");
     let configured = get(&sm, "configured").as_bool() == Some(true);
     if configured && tag.is_some() {
-        rows += &row("Spoolman", Some(lookup_text(text(&sm, "lookup").as_deref(), num(&sm, "spool_id"))));
+        rows += &row(
+            "Spoolman",
+            Some(lookup_text(text(&sm, "lookup").as_deref(), num(&sm, "spool_id"), spoolman_url.as_deref())),
+        );
     }
     SPOOLMAN_READY.set(configured && tag.is_some());
     el("spool").set_inner_html(&rows);
@@ -209,9 +245,11 @@ async fn write() {
         (None, true) => "Gewicht an Spoolman senden?".into(),
         (None, false) => return,
     };
-    let window = web_sys::window().unwrap();
-    if !window.confirm_with_message(&question).unwrap_or(false) {
-        return;
+    if !fast_write_enabled() {
+        let window = web_sys::window().unwrap();
+        if !window.confirm_with_message(&question).unwrap_or(false) {
+            return;
+        }
     }
     write_button().set_disabled(true);
     set_text("writenote", "Wird gespeichert … Spule nicht bewegen.");
@@ -228,14 +266,104 @@ async fn write() {
     }
 }
 
-/// The spool in Spoolman, in words.
-fn lookup_text(lookup: Option<&str>, spool_id: Option<f64>) -> String {
+/// The spool in Spoolman, in words (as a link when the Spoolman URL is known).
+fn lookup_text(lookup: Option<&str>, spool_id: Option<f64>, spoolman_url: Option<&str>) -> String {
     match (lookup, spool_id) {
-        (Some("linked"), Some(id)) => format!("Spule #{id}"),
+        (Some("linked"), Some(id)) => spoolman_link(spoolman_url, id),
         (Some("unlinked"), _) => "Tag nicht verknüpft; in Spoolman beim Leser „Spoolstation“ zuordnen".into(),
         (Some("pending"), _) => "wird abgefragt …".into(),
         (Some("failed"), _) => "nicht erreichbar".into(),
         _ => "–".into(),
+    }
+}
+
+fn spoolman_link(base_url: Option<&str>, id: f64) -> String {
+    let label = format!("Spule #{id:.0}");
+    let Some(base) = base_url.map(str::trim).filter(|u| u.starts_with("http://") || u.starts_with("https://")) else {
+        return label;
+    };
+    let href = format!("{}/spool/show/{id:.0}", base.trim_end_matches('/'));
+    format!(r#"<a href="{}" target="_blank" rel="noopener">{label} ↗</a>"#, esc(&href))
+}
+
+fn valid_hex_color(s: &str) -> Option<&str> {
+    let hex = prefix(s.trim(), 7);
+    (hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit())).then_some(hex)
+}
+
+/// Typical filament density in g/cm³ when the tag omits `density`.
+fn default_density(material_type: Option<&str>) -> Option<f64> {
+    match material_type?.to_ascii_uppercase().as_str() {
+        "PLA" => Some(1.24),
+        "PETG" => Some(1.27),
+        "ABS" | "HIPS" => Some(1.04),
+        "ASA" => Some(1.07),
+        "TPU" => Some(1.21),
+        "TPE" => Some(1.15),
+        "PA" | "PA6" | "PA11" | "PA12" | "NYLON" | "BVOH" => Some(1.14),
+        "PC" => Some(1.20),
+        "PMMA" => Some(1.18),
+        "PVA" | "PCTG" => Some(1.23),
+        "PP" => Some(0.90),
+        "PET" => Some(1.38),
+        "PPS" => Some(1.35),
+        "PEEK" => Some(1.30),
+        "PEI" => Some(1.27),
+        "POM" => Some(1.41),
+        _ => None,
+    }
+}
+
+/// Estimated remaining filament length in meters from mass (g), density (g/cm³) and diameter (mm).
+fn remaining_meters(
+    filament_g: f64,
+    density: Option<f64>,
+    material_type: Option<&str>,
+    diameter_mm: Option<f64>,
+) -> Option<f64> {
+    if !filament_g.is_finite() || filament_g < 0.0 {
+        return None;
+    }
+    let rho = density.filter(|&d| d.is_finite() && d > 0.1).or_else(|| default_density(material_type))?;
+    let d = diameter_mm.filter(|&v| v.is_finite() && v > 0.5).unwrap_or(1.75);
+    let r = d * 0.5;
+    let grams_per_m = rho * std::f64::consts::PI * r * r;
+    (grams_per_m > 0.0).then_some(filament_g / grams_per_m)
+}
+
+/// Difference badge between weighed filament and the remaining weight stored on the tag.
+fn tag_delta(filament_g: f64, tag_remaining_g: f64) -> (&'static str, String) {
+    let diff = round(filament_g.max(0.0)) - round(tag_remaining_g.max(0.0));
+    if diff.abs() <= 5.0 {
+        ("badge ok", "Tag aktuell ✓".into())
+    } else if diff < 0.0 {
+        ("badge warn", format!("−{} g seit Tag-Stand", (-diff) as i64))
+    } else {
+        ("badge warn", format!("+{} g über Tag-Stand", diff as i64))
+    }
+}
+
+fn init_fast_write() {
+    let saved = storage_get(FAST_WRITE_KEY).as_deref() == Some("1");
+    let _ = Reflect::set(&el("fastwrite"), &"checked".into(), &JsValue::from_bool(saved));
+    let on_change = Closure::<dyn FnMut()>::new(|| {
+        storage_set(FAST_WRITE_KEY, if fast_write_enabled() { "1" } else { "0" });
+    });
+    el("fastwrite").set_onchange(Some(on_change.as_ref().unchecked_ref()));
+    on_change.forget();
+}
+
+fn fast_write_enabled() -> bool {
+    Reflect::get(&el("fastwrite"), &"checked".into()).ok().and_then(|v| v.as_bool()) == Some(true)
+}
+
+pub(crate) fn storage_get(key: &str) -> Option<String> {
+    web_sys::window()?.local_storage().ok()??.get_item(key).ok()?
+}
+
+pub(crate) fn storage_set(key: &str, value: &str) {
+    if let Some(Ok(Some(s))) = web_sys::window().map(|w| w.local_storage()) {
+        let _ = s.set_item(key, value);
     }
 }
 
@@ -428,5 +556,30 @@ mod tests {
         assert_eq!(esc(r#"<a href="x">&"#), "&lt;a href=&quot;x&quot;&gt;&amp;");
         assert_eq!(prefix("#ff8800aa", 7), "#ff8800");
         assert_eq!(prefix("#f", 7), "#f");
+    }
+
+    #[test]
+    fn meters_and_delta() {
+        let pla = remaining_meters(1000.0, None, Some("PLA"), None).unwrap();
+        assert!((pla - 335.3).abs() < 1.0, "expected ~335 m, got {pla}");
+        let pmma = remaining_meters(818.0, Some(1.17), Some("PMMA"), Some(1.75)).unwrap();
+        assert!((pmma - 290.7).abs() < 1.0, "expected ~291 m, got {pmma}");
+        assert!(remaining_meters(500.0, None, None, None).is_none());
+
+        assert_eq!(tag_delta(818.0, 815.0), ("badge ok", "Tag aktuell ✓".into()));
+        assert_eq!(tag_delta(818.0, 1000.0), ("badge warn", "−182 g seit Tag-Stand".into()));
+        assert_eq!(tag_delta(900.0, 850.0), ("badge warn", "+50 g über Tag-Stand".into()));
+    }
+
+    #[test]
+    fn spoolman_links_and_colors() {
+        assert_eq!(
+            spoolman_link(Some("http://192.168.1.10:7912/"), 42.0),
+            r#"<a href="http://192.168.1.10:7912/spool/show/42" target="_blank" rel="noopener">Spule #42 ↗</a>"#
+        );
+        assert_eq!(spoolman_link(Some("javascript:alert(1)"), 7.0), "Spule #7");
+        assert_eq!(spoolman_link(None, 7.0), "Spule #7");
+        assert_eq!(valid_hex_color("#271616ff"), Some("#271616"));
+        assert_eq!(valid_hex_color("red"), None);
     }
 }

@@ -332,6 +332,11 @@ fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Respon
             }
             _ => Response::json("400 Bad Request", Body::Static(b"{\"ok\":false,\"error\":\"bad_grams\"}")),
         },
+        ("POST", "/api/calibrate/reset") => {
+            settings::set_counts_per_gram(None);
+            settings::request_save();
+            Response::json("200 OK", Body::Static(b"{\"ok\":true}"))
+        }
         ("POST", "/api/write") => {
             state::request_write();
             Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
@@ -396,7 +401,15 @@ fn is_json_content_type(head: &[u8]) -> bool {
 fn status_json(s: &Status) -> String {
     let mut j = String::new();
     j.push('{');
-    let _ = write!(j, "\"uptime_s\":{},", s.uptime_s);
+    field_str(&mut j, "version", Some(env!("SPOOL_VERSION")));
+    j.push_str(",\"ip\":");
+    match s.ip {
+        Some([a, b, c, d]) => {
+            let _ = write!(j, "\"{a}.{b}.{c}.{d}\"");
+        }
+        None => j.push_str("null"),
+    }
+    let _ = write!(j, ",\"uptime_s\":{},", s.uptime_s);
     field_f32(&mut j, "weight_g", s.weight);
     let _ = write!(j, ",\"spread_g\":{:.1}", s.spread);
     let _ = write!(j, ",\"nfc_ready\":{}", s.nfc_ready);
