@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   changes:
@@ -25,6 +25,7 @@ jobs:
     runs-on: [self-hosted, hessis]
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      hardware: ${{ steps.diff.outputs.hardware }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -34,10 +35,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           code=true
+          hardware=true
           if [ "$GITHUB_REF_TYPE" != tag ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             git diff --name-only "$BASE" HEAD | grep -qvE '\.md$|^docs/|^LICENSE$|^\.github/ISSUE_TEMPLATE/' || code=false
+            git diff --name-only "$BASE" HEAD | grep -qE '^hardware/|^\.github/workflows/ci\.yml$' || hardware=false
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "hardware=$hardware" | tee -a "$GITHUB_OUTPUT"
 
   test:
     needs: changes
@@ -145,7 +149,7 @@ jobs:
 
   models:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.hardware == 'true'
     runs-on: [self-hosted, hessis]
     container:
       image: openscad/openscad:2021.01
@@ -154,19 +158,23 @@ jobs:
       - name: Render
         run: |
           mkdir -p models
+          pids=""
           for p in base plate cone cable_bridge fit; do
-            openscad -D "part=\"$p\"" -o "models/station-$p.stl" hardware/station.scad
+            openscad -D "part=\"$p\"" -o "models/station-$p.stl" hardware/station.scad &
+            pids="$pids $!"
           done
-          xvfb-run -a openscad -D 'part="assembly"' -D 'show_spool=false' --imgsize=1100,820 --viewall --autocenter \
-            --camera=0,0,0,55,0,35,0 -o models/station-assembly.png hardware/station.scad || true
-          xvfb-run -a openscad -D 'part="assembly"' -D 'show_spool=true' --imgsize=1100,820 --viewall --autocenter \
-            --camera=0,0,0,55,0,210,0 -o models/station-assembly-spool.png hardware/station.scad || true
-          xvfb-run -a openscad -D 'part="exploded"' -D 'show_spool=false' --imgsize=1100,820 --viewall --autocenter \
-            --camera=0,0,0,55,0,215,0 -o models/station-exploded.png hardware/station.scad || true
-          xvfb-run -a openscad -D 'part="section_x"' -D 'show_spool=false' --imgsize=1100,650 --viewall --autocenter \
-            --camera=0,0,0,82,0,0,0 -o models/station-section-x.png hardware/station.scad || true
-          xvfb-run -a openscad -D 'part="fit"' --imgsize=900,600 --viewall --autocenter \
-            --camera=0,0,0,40,0,25,0 -o models/station-fit.png hardware/station.scad || true
+          for pid in $pids; do wait "$pid"; done
+          (xvfb-run -a openscad -D 'part="assembly"' -D 'show_spool=false' --imgsize=1100,820 --viewall --autocenter \
+            --camera=0,0,0,55,0,35,0 -o models/station-assembly.png hardware/station.scad || true) &
+          (xvfb-run -a openscad -D 'part="assembly"' -D 'show_spool=true' --imgsize=1100,820 --viewall --autocenter \
+            --camera=0,0,0,55,0,210,0 -o models/station-assembly-spool.png hardware/station.scad || true) &
+          (xvfb-run -a openscad -D 'part="exploded"' -D 'show_spool=false' --imgsize=1100,820 --viewall --autocenter \
+            --camera=0,0,0,55,0,215,0 -o models/station-exploded.png hardware/station.scad || true) &
+          (xvfb-run -a openscad -D 'part="section_x"' -D 'show_spool=false' --imgsize=1100,650 --viewall --autocenter \
+            --camera=0,0,0,82,0,0,0 -o models/station-section-x.png hardware/station.scad || true) &
+          (xvfb-run -a openscad -D 'part="fit"' --imgsize=900,600 --viewall --autocenter \
+            --camera=0,0,0,40,0,25,0 -o models/station-fit.png hardware/station.scad || true) &
+          wait
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: station-models
