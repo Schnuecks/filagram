@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="Spoolstation: reads the OpenPrintTag on your filament, weighs what is left and keeps Spoolman up to date" width="100%">
+  <img src="docs/assets/banner.png" alt="Filagram: reads the OpenPrintTag on your filament, weighs what is left and keeps Spoolman up to date" width="100%">
 </p>
 
 <p align="center">
@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/soldering-none-FFB000?style=flat-square&labelColor=111315" alt="No soldering">
 </p>
 
-# Spoolstation
+# Filagram
 
 A station next to the 3D printer. Put a spool on it: it reads and writes the
 [OpenPrintTag](https://specs.openprinttag.org) NFC-V tag, weighs the spool, calculates the remaining filament and keeps
@@ -40,13 +40,13 @@ All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `c
 > PRINT HOUSING ........ base, plate, cone, cover · PLA or PETG · no supports
 > CONNECT GROVE ........ Atom → Hub → scale + NFC · 4 screws
 > FLASH VIA BROWSER .... install page, then enter your Wi-Fi
-> SPOOLSTATION.LOCAL ... READY
+> FILAGRAM.LOCAL ....... READY
 ```
 
 ## Features
 
 * **Browser setup & updates:** Flash and configure Wi-Fi straight from a browser via ESP Web Tools + Improv Serial (`install/`). Updates preserve the `nvs` partition (zero point, calibration and settings).
-* **Reachable via mDNS:** Announces `http://spoolstation.local/` in addition to its DHCP address.
+* **Reachable via mDNS:** Announces `http://filagram.local/` in addition to its DHCP address.
 * **Web UI in Rust/WASM:** Gzip-compressed and ETag-cached live UI served directly from the ESP32-S3:
   * Live weight, tare and persistent **2-point scale calibration** stored in flash.
   * Remaining filament calculation using the tag's `empty_container_weight` or the embedded SpoolmanDB empty-spool fallback table.

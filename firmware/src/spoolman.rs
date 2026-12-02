@@ -3,7 +3,7 @@
 //!
 //! A tag laid on the scale goes to `POST /api/v1/tag/scan` with its whole memory; Spoolman
 //! decodes the OpenPrintTag data itself, answers with the spool the tag is linked to and
-//! shows the scan in a browser paired with the reader `spoolstation`, where the tag can be
+//! shows the scan in a browser paired with the reader `filagram`, where the tag can be
 //! linked. A write from the web page sends the gross weight to
 //! `PUT /api/v1/spool/{id}/measure`; Spoolman takes its own empty spool weight off.
 //!
@@ -47,8 +47,8 @@ const RECHECK_S: u64 = 5;
 /// A tag read right after start waits this long for the network.
 const NETWORK_WAIT_S: u64 = 30;
 /// Id the reader reports under; a Spoolman browser pairs with it.
-const READER_ID: &str = "spoolstation";
-const READER_NAME: &str = "Spoolstation";
+const READER_ID: &str = "filagram";
+const READER_NAME: &str = "Filagram";
 /// Room for short answers (`scan` and `measure`).
 const ANSWER_MAX: usize = 4096;
 /// A whole spool with its filament, vendor, comments and extra fields.

@@ -1,5 +1,5 @@
-//! Minimal mDNS responder (RFC 6762) so the station is reachable at `http://spoolstation.local/`
-//! without looking up its DHCP address. Answers A and ANY queries for `spoolstation.local` and
+//! Minimal mDNS responder (RFC 6762) so the station is reachable at `http://filagram.local/`
+//! without looking up its DHCP address. Answers A and ANY queries for `filagram.local` and
 //! announces the address whenever DHCP comes up.
 
 use alloc::vec;
@@ -12,13 +12,18 @@ use esp_println::print;
 
 const MDNS_ADDR: Ipv4Address = Ipv4Address::new(224, 0, 0, 251);
 const MDNS_PORT: u16 = 5353;
-const HOST_LABEL: &[u8] = b"spoolstation";
+const HOST_LABEL: &[u8] = b"filagram";
 const LOCAL_LABEL: &[u8] = b"local";
 const TYPE_A: u16 = 1;
 const TYPE_AAAA: u16 = 28;
 const TYPE_NSEC: u16 = 47;
 const TYPE_ANY: u16 = 255;
 const TTL_SECS: u32 = 120;
+/// Length of the encoded name `\x08filagram\x05local\x00`.
+const NAME_LEN: usize = 1 + HOST_LABEL.len() + 1 + LOCAL_LABEL.len() + 1;
+/// Header (12) + name + A record (14) + NSEC owner pointer (2) + NSEC fixed part (10)
+/// + NSEC next domain name + type bitmap (3).
+const RESPONSE_LEN: usize = 12 + NAME_LEN + 14 + 2 + 10 + NAME_LEN + 3;
 
 macro_rules! line {
     ($($arg:tt)*) => {{
@@ -81,7 +86,7 @@ struct QueryMatch {
     unicast: bool,
 }
 
-/// Checks if `msg` is an mDNS query asking for `spoolstation.local` (`A`, `AAAA`, or `ANY`).
+/// Checks if `msg` is an mDNS query asking for `filagram.local` (`A`, `AAAA`, or `ANY`).
 /// Dual-stack resolvers (macOS `mDNSResponder`, browsers) query `AAAA` alongside `A` and
 /// stall for seconds unless answered with an RFC 6762 `NSEC` record proving only `A` exists.
 fn matches_our_query(msg: &[u8]) -> Option<QueryMatch> {
@@ -124,7 +129,7 @@ fn matches_our_query(msg: &[u8]) -> Option<QueryMatch> {
 }
 
 /// Walks a DNS name at `start` (supporting compression pointers) and reports whether it equals
-/// `spoolstation.local`, together with the offset right after the name in the question section.
+/// `filagram.local`, together with the offset right after the name in the question section.
 fn match_name(msg: &[u8], start: usize) -> Option<(bool, usize)> {
     let mut pos = start;
     let mut after = None;
@@ -167,12 +172,12 @@ fn match_name(msg: &[u8], start: usize) -> Option<(bool, usize)> {
     }
 }
 
-/// Authoritative mDNS response for `spoolstation.local`: an `A` record plus an RFC 6762
+/// Authoritative mDNS response for `filagram.local`: an `A` record plus an RFC 6762
 /// `NSEC` record whose type bitmap (`0x00, 0x01, 0x40`) proves only `A` (no `AAAA`) exists.
 /// When answering an `AAAA` query (`nsec_in_answer`), both records go in the Answer section;
 /// otherwise `A` is in Answer and `NSEC` is in Additional.
-fn build_response(ip: [u8; 4], id: [u8; 2], cache_flush: bool, nsec_in_answer: bool) -> [u8; 81] {
-    let mut out = [0u8; 81];
+fn build_response(ip: [u8; 4], id: [u8; 2], cache_flush: bool, nsec_in_answer: bool) -> [u8; RESPONSE_LEN] {
+    let mut out = [0u8; RESPONSE_LEN];
     let class = if cache_flush { 0x8001u16 } else { 0x0001u16 };
     // Header: ID, QR = 1 | AA = 1 (0x8400), ANCOUNT / ARCOUNT
     out[0..2].copy_from_slice(&id);
@@ -183,7 +188,7 @@ fn build_response(ip: [u8; 4], id: [u8; 2], cache_flush: bool, nsec_in_answer: b
         out[7] = 1;
         out[11] = 1;
     }
-    // Name at offset 12: \x0cspoolstation\x05local\x00 (20 bytes -> ends at 32)
+    // Name at offset 12: \x08filagram\x05local\x00
     let mut i = write_name(&mut out, 12);
     // Record 1: Type A (1), Class IN (+ cache-flush), TTL, RDLENGTH = 4, RDATA = IPv4
     out[i..i + 2].copy_from_slice(&TYPE_A.to_be_bytes());
@@ -198,8 +203,8 @@ fn build_response(ip: [u8; 4], id: [u8; 2], cache_flush: bool, nsec_in_answer: b
     out[i..i + 2].copy_from_slice(&TYPE_NSEC.to_be_bytes());
     out[i + 2..i + 4].copy_from_slice(&class.to_be_bytes());
     out[i + 4..i + 8].copy_from_slice(&TTL_SECS.to_be_bytes());
-    // RDLENGTH = 20 (uncompressed Next Domain Name) + 3 (Type Bit Map: window 0, len 1, bit 1 = A)
-    out[i + 8..i + 10].copy_from_slice(&23u16.to_be_bytes());
+    // RDLENGTH = uncompressed Next Domain Name + 3 (Type Bit Map: window 0, len 1, bit 1 = A)
+    out[i + 8..i + 10].copy_from_slice(&((NAME_LEN + 3) as u16).to_be_bytes());
     i += 10;
     i = write_name(&mut out, i);
     out[i..i + 3].copy_from_slice(&[0x00, 0x01, 0x40]);

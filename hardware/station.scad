@@ -1,4 +1,4 @@
-// Spoolstation Housing — single, mechanically solid design for the M5Stack Grove hardware.
+// Filagram Housing — single, mechanically solid design for the M5Stack Grove hardware.
 //
 // Hardware:
 //   - M5Stack Unit Mini Scales (U177): 40 x 24 x 18 mm, bolted with M3 screws + included M3 nuts

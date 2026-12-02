@@ -9,6 +9,6 @@ rust-version = "1.88"
 publish = false
 
 # The web page goes to the station's flash: small over fast
-[profile.release.package.spoolstation-web]
+[profile.release.package.filagram-web]
 opt-level = "z"
 codegen-units = 1

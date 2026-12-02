@@ -17,14 +17,14 @@ pub fn run() -> Result {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let status = Command::new(cargo)
         .current_dir(&root)
-        .args(["build", "--locked", "--release", "--lib", "--package", "spoolstation-web", "--target", TARGET])
+        .args(["build", "--locked", "--release", "--lib", "--package", "filagram-web", "--target", TARGET])
         .status()?;
     if !status.success() {
         return Err("building the web crate failed".into());
     }
 
     let target_dir = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), Into::into);
-    let wasm = target_dir.join(TARGET).join("release/spoolstation_web.wasm");
+    let wasm = target_dir.join(TARGET).join("release/filagram_web.wasm");
     let out = root.join("firmware/web");
     fs::create_dir_all(&out)?;
     Bindgen::new()

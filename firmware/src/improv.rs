@@ -47,8 +47,8 @@ const POLL_MS: u64 = 20;
 /// when the manifest's `version` differs.
 pub const VERSION_TEXT: &str = env!("SPOOL_VERSION");
 /// Firmware name for ESP Web Tools; the manifest's `name` must be the same.
-pub const FIRMWARE_NAME: &str = "Spoolstation";
-const DEVICE_NAME: &str = "Spoolstation";
+pub const FIRMWARE_NAME: &str = "Filagram";
+const DEVICE_NAME: &str = "Filagram";
 
 macro_rules! line {
     ($($arg:tt)*) => {{

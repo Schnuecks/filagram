@@ -1,6 +1,6 @@
 //! Driver for the ST25R3916 NFC reader over I2C, as in the M5Stack Unit NFC (U216).
 //!
-//! Only what the spool station needs: reader mode for ISO 15693 (NFC-V) tags, inventory with
+//! Only what Filagram needs: reader mode for ISO 15693 (NFC-V) tags, inventory with
 //! one slot, system information, reading the tag memory and writing single blocks. Register values and the start-up
 //! sequence follow M5Stack's M5Unit-NFC library (MIT), which takes them from ST's RFAL.
 //!
