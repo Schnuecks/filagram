@@ -67,7 +67,7 @@ jobs:
       - run: cargo build --locked --lib -p openprinttag -p m5scales -p st25r3916 -p nau7802 --target riscv32imac-unknown-none-elf
       # Build the web page and its gzipped assets; passed to the firmware job so every
       # flash image embeds the freshly built UI
-      - run: cargo clippy --locked --release -p spoolstation-web --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy --locked --release -p filagram-web --target wasm32-unknown-unknown -- -D warnings
       - run: cargo xtask web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -118,11 +118,11 @@ jobs:
       - name: Create flash image
         run: |
           /home/esp/.cargo/bin/espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 8mb \
-            /cargo-target/xtensa-esp32s3-none-elf/release/spoolstation "$GITHUB_WORKSPACE/spoolstation-esp32s3.bin"
+            /cargo-target/xtensa-esp32s3-none-elf/release/filagram "$GITHUB_WORKSPACE/filagram-esp32s3.bin"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: spoolstation-esp32s3
-          path: spoolstation-esp32s3.bin
+          name: filagram-esp32s3
+          path: filagram-esp32s3.bin
           retention-days: 14
       # The install page with ESP Web Tools: the image in three parts, so an update through
       # the browser leaves the nvs partition with the zero and the settings alone
@@ -131,18 +131,18 @@ jobs:
         run: |
           mkdir -p installer
           cp install/index.html installer/
-          install/split.sh spoolstation-esp32s3.bin installer
+          install/split.sh filagram-esp32s3.bin installer
           # The version the firmware reports over Improv, as build.rs makes it
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' firmware/Cargo.toml | head -n 1)+$(git rev-parse --short=7 HEAD)"
           sed "s/\"version\": \"[^\"]*\"/\"version\": \"$version\"/" install/manifest.json > installer/manifest.json
           grep '"version"' installer/manifest.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: spoolstation-installer
+          name: filagram-installer
           path: installer
           retention-days: 14
       - if: always()
-        run: rm -rf "$GITHUB_WORKSPACE/spoolstation-esp32s3.bin" "$GITHUB_WORKSPACE/installer"
+        run: rm -rf "$GITHUB_WORKSPACE/filagram-esp32s3.bin" "$GITHUB_WORKSPACE/installer"
       # This job runs as root; hand the workspace back for the next checkout as the runner user
       - if: always()
         run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
@@ -225,7 +225,7 @@ jobs:
       - run: apk add --no-cache github-cli
       - uses: actions/download-artifact@v7
         with:
-          name: spoolstation-esp32s3
+          name: filagram-esp32s3
           path: release
       - uses: actions/download-artifact@v7
         with:
@@ -240,6 +240,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "Spoolstation ${GITHUB_REF_NAME#v}" --generate-notes release/*
+            --title "Filagram ${GITHUB_REF_NAME#v}" --generate-notes release/*
       - if: always()
         run: rm -rf release

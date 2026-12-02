@@ -1,7 +1,7 @@
 //! Wi-Fi station, mDNS responder and web server on the second core.
 //!
 //! The station joins the network from the settings, takes an address over DHCP, announces
-//! `spoolstation.local` via mDNS and serves a gzip-compressed live page on port 80: `/` is
+//! `filagram.local` via mDNS and serves a gzip-compressed live page on port 80: `/` is
 //! the page with its WebAssembly (built from the `web` crate by `cargo xtask web`),
 //! `/api/status` the data as JSON, `/api/tare` sets the zero, `/api/calibrate` runs a 2-point
 //! calibration, `/api/write` writes the filament weight, `/api/tag` writes a whole tag and
@@ -30,7 +30,7 @@ use crate::settings;
 use crate::state::{self, Status};
 use crate::tagdata::TagData;
 
-const HOSTNAME: &str = "spoolstation";
+const HOSTNAME: &str = "filagram";
 const HTTP_PORT: u16 = 80;
 const RECONNECT_MS: u64 = 5000;
 /// Sockets listening at once; with a single one, a request arriving while it closes the last

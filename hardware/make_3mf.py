@@ -6,7 +6,7 @@ Usage: make_3mf.py <stl dir> <out dir>
 Writes one file with every part and the per-part settings from PRINTING.md
 stored as per-object settings:
 
-  spoolstation-bambu-p2s.3mf     Bambu Studio / OrcaSlicer project for a Bambu Lab P2S
+  filagram-bambu-p2s.3mf         Bambu Studio / OrcaSlicer project for a Bambu Lab P2S
                                  with 0.4 mm nozzle and Bambu PETG Basic, one plate per
                                  group of parts. Bambu Studio only reads settings and
                                  plates from its own projects, so the printer, process and
@@ -191,7 +191,7 @@ def bambu_files(objects, project_settings):
         head
         + ' <metadata name="Application">BambuStudio-02.09.02.62</metadata>\n'
         ' <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
-        ' <metadata name="Title">Spoolstation</metadata>\n'
+        ' <metadata name="Title">Filagram</metadata>\n'
         ' <resources>\n' + "\n".join(resources) + "\n </resources>\n"
         f' <build p:UUID="{uid("build")}">\n' + "\n".join(items) + "\n </build>\n</model>\n"
     )
@@ -258,7 +258,7 @@ def main():
         objects.append((name, vertices, triangles, width))
         print(f"{name}: {len(vertices)} vertices, {len(triangles)} triangles")
     project_settings = (Path(__file__).parent / "bambu" / "project_settings.config").read_text()
-    with zipfile.ZipFile(out_dir / "spoolstation-bambu-p2s.3mf", "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(out_dir / "filagram-bambu-p2s.3mf", "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", CONTENT_TYPES)
         z.writestr("_rels/.rels", RELS)
         for path, text in bambu_files(objects, project_settings).items():

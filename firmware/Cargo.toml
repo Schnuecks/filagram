@@ -1,12 +1,12 @@
 [package]
-name = "spoolstation-firmware"
+name = "filagram-firmware"
 version = "0.1.0"
-description = "Firmware of the spool station (ESP32-S3)"
+description = "Firmware of Filagram, the spool station (ESP32-S3)"
 edition = "2024"
 publish = false
 
 [[bin]]
-name = "spoolstation"
+name = "filagram"
 path = "src/main.rs"
 test = false
 bench = false

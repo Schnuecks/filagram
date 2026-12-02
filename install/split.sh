@@ -3,7 +3,7 @@
 # page writes, so the nvs partition at 0x9000 with the zero and the settings stays as it is:
 # bootloader at 0x0, partition table at 0x8000, app at 0x10000.
 #
-#   install/split.sh spoolstation-esp32s3.bin install/
+#   install/split.sh filagram-esp32s3.bin install/
 set -eu
 image=$1
 out=$2

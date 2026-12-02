@@ -1,5 +1,5 @@
 [package]
-name = "spoolstation-web"
+name = "filagram-web"
 version = "0.1.0"
 description = "Live page of the station, built for WebAssembly and served by the firmware"
 edition.workspace = true
