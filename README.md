@@ -32,7 +32,7 @@ Four plug-in M5Stack units, a printed housing and four screws. No soldering.
 
 Screws: 2× `ISO 7380 M3×10` for the base (`M3×12` with rubber feet) and 2× `ISO 7380 M3×8` for the plate. The 4 M3 nuts come with the U177.
 
-All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `cover`, `cable_bridge`, and the quick `fit` test piece) and print 100 % support-free. Releases include ready STL files.
+All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `cover`, `cable_bridge`, and the quick `fit` test piece) and print 100 % support-free. Releases include ready STL files; [PRINTING.md](PRINTING.md) has the slicer settings for each part.
 
 ## Set up
 

@@ -46,7 +46,7 @@ Any hardware store or online marketplace sells these. An **ISO 7380 M3 button-he
 
 Download the ready STL files from the [latest release](../../releases/latest). If you want to change the design, all parts are in [`hardware/station.scad`](hardware/station.scad).
 
-Everything prints without supports. Use PLA or PETG. Do not use flexible filament (TPU) for parts that carry the spool.
+Everything prints without supports. PETG is recommended, PLA works too. Do not use flexible filament (TPU) for parts that carry the spool. Slicer settings for each part are in [PRINTING.md](PRINTING.md).
 
 | Part | Notes |
 |---|---|
