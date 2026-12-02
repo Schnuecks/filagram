@@ -6,7 +6,7 @@ Prices are rough estimates from December 2026 and change often.
 
 ## Quick order
 
-* **M5Stack official store:** the links in the table below go to each part. Ships from China: plan for shipping time and cost, and possibly import fees.
+* **M5Stack official store:** [put all four parts in the cart](https://shop.m5stack.com/cart/43743077957889:1,44304713744641:1,48592853205249:1,16804756291674:1) with one click. Ships from China: plan for shipping time and cost, and possibly import fees.
 * **One EU shop for everything:** [TinyTronics](https://www.tinytronics.nl/) (NL) carries all four parts, see the links in the table below.
 
 If a part is sold out, search for its SKU (for example `U216`) at the other shops in [Where to buy](#where-to-buy).
