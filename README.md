@@ -46,6 +46,7 @@ All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `c
 ## Features
 
 * **Browser setup & updates:** Flash and configure Wi-Fi straight from a browser via ESP Web Tools + Improv Serial (`install/`). Updates preserve the `nvs` partition (zero point, calibration and settings).
+* **Updates over Wi-Fi:** Upload `filagram-app.bin` from a release on the station's web page. It goes into the second app slot, is checked (chip, SHA-256) and only then switched to; a failed upload leaves the running firmware in place. By default the station waits for a press of its button before it switches, so nobody else on the network can replace the firmware; turning that off needs the button as well. Stations flashed before this feature need one more update over USB to get the two app slots.
 * **Reachable via mDNS:** Announces `http://filagram.local/` in addition to its DHCP address.
 * **Web UI in Rust/WASM:** Gzip-compressed and ETag-cached live UI served directly from the ESP32-S3:
   * Live weight, tare and persistent **2-point scale calibration** stored in flash.

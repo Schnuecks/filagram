@@ -1,4 +1,5 @@
-//! Settings the station keeps in flash: Wi-Fi, the Spoolman address and the scale calibration.
+//! Settings the station keeps in flash: Wi-Fi, the Spoolman address, the scale calibration
+//! and whether firmware updates need the button.
 //! Improv over USB and the web page change them; `wifi.conf` at build time only gives the
 //! values a station starts with before anything was stored.
 //!
@@ -26,6 +27,7 @@ const KEY_SSID: u8 = 1;
 const KEY_PASSWORD: u8 = 2;
 const KEY_SPOOLMAN: u8 = 3;
 const KEY_COUNTS_PER_GRAM: u8 = 4;
+const KEY_UPDATE_OPEN: u8 = 5;
 
 /// From `wifi.conf` at build time.
 const BUILD_SSID: Option<&str> = option_env!("SPOOL_WIFI_SSID");
@@ -40,6 +42,9 @@ pub struct Settings {
     pub spoolman: Option<String>,
     /// Scale calibration in raw HX711 counts per gram; `None` uses [`DEFAULT_COUNTS_PER_GRAM`].
     pub counts_per_gram: Option<f32>,
+    /// Firmware updates over the network go through without pressing the button. Off by
+    /// default; turning it on itself needs the button.
+    pub update_open: bool,
 }
 
 impl Settings {
@@ -50,6 +55,7 @@ impl Settings {
             password: BUILD_PASSWORD.unwrap_or("").into(),
             spoolman: BUILD_SPOOLMAN.map(String::from),
             counts_per_gram: None,
+            update_open: false,
         }
     }
 
@@ -70,6 +76,9 @@ impl Settings {
         }
         if let Some(cpg) = self.counts_per_gram.filter(|v| v.is_finite() && v.abs() >= 1.0) {
             put(KEY_COUNTS_PER_GRAM, &format!("{cpg:.3}"));
+        }
+        if self.update_open {
+            put(KEY_UPDATE_OPEN, "1");
         }
         let mut record = Vec::with_capacity(payload.len() + 10);
         record.extend_from_slice(MAGIC);
@@ -101,6 +110,7 @@ impl Settings {
                 KEY_COUNTS_PER_GRAM => {
                     settings.counts_per_gram = value.parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() >= 1.0);
                 }
+                KEY_UPDATE_OPEN => settings.update_open = value == "1",
                 _ => {}
             }
             rest = &more[usize::from(*len)..];
@@ -113,8 +123,13 @@ fn fnv1a(data: &[u8]) -> u32 {
     data.iter().fold(0x811c_9dc5u32, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
 }
 
-static CURRENT: Mutex<RefCell<Settings>> =
-    Mutex::new(RefCell::new(Settings { ssid: None, password: String::new(), spoolman: None, counts_per_gram: None }));
+static CURRENT: Mutex<RefCell<Settings>> = Mutex::new(RefCell::new(Settings {
+    ssid: None,
+    password: String::new(),
+    spoolman: None,
+    counts_per_gram: None,
+    update_open: false,
+}));
 /// Counts changes of the Wi-Fi credentials, so the connection task notices them.
 static WIFI_GEN: AtomicU32 = AtomicU32::new(0);
 /// Set when the settings are to be written to flash, taken by the scale loop.
@@ -182,6 +197,14 @@ pub fn set_counts_per_gram(value: Option<f32>) {
     let value = value.filter(|v| v.is_finite() && v.abs() >= 1.0);
     COUNTS_PER_GRAM_BITS.store(value.unwrap_or(DEFAULT_COUNTS_PER_GRAM).to_bits(), Ordering::Relaxed);
     critical_section::with(|cs| CURRENT.borrow_ref_mut(cs).counts_per_gram = value);
+}
+
+pub fn update_open() -> bool {
+    critical_section::with(|cs| CURRENT.borrow_ref(cs).update_open)
+}
+
+pub fn set_update_open(open: bool) {
+    critical_section::with(|cs| CURRENT.borrow_ref_mut(cs).update_open = open);
 }
 
 pub fn request_save() {

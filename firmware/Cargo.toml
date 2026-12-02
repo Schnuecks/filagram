@@ -46,6 +46,7 @@ esp-hal = { version = "1.2", features = ["esp32s3", "unstable"] }
 esp-hal-smartled = "0.18"
 embedded-hal = "1"
 esp-println = { version = "0.18", features = ["esp32s3", "auto"] }
+espota = { path = "../crates/espota" }
 m5scales = { path = "../crates/m5scales" }
 openprinttag = { path = "../crates/openprinttag" }
 smart-leds-trait = "0.3"

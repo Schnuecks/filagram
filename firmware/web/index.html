@@ -311,6 +311,8 @@ details.card[open] > summary::after { transform: rotate(90deg); }
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .form input[type=color] { padding: 3px 4px; cursor: pointer; }
+.form input[type=file] { padding: 7px 8px; height: auto; font-size: 13px; color: var(--muted); }
+.form input[type=file]::file-selector-button { font: 600 12px var(--display); letter-spacing: .06em; color: var(--text); background: var(--surface); border: 1px solid #4A4F56; border-radius: 4px; padding: 5px 10px; margin-right: 10px; cursor: pointer; }
 .form .with { display: flex; gap: 6px; align-items: center; }
 .form .with button { flex: none; }
 .form .wide { grid-column: 1 / -1; }
@@ -456,6 +458,14 @@ code {
       <div class="with"><input id="s_cal_grams" type="number" min="50" max="5000" step="1" inputmode="numeric" placeholder="1000"><button id="s_calibrate" type="button">Kalibrieren</button></div>
       <div class="hint wide">Erst leeren Teller tarieren, dann bekanntes Gewicht (50–5000 g) ruhig auflegen und „Kalibrieren“ klicken.</div>
       <div class="note wide" id="s_cal_note"></div>
+
+      <div class="section">Firmware-Update</div>
+      <label for="u_file">Datei</label>
+      <div class="with"><input id="u_file" type="file" accept=".bin"><button id="u_upload" class="primary" type="button">Aufspielen</button></div>
+      <div class="hint wide">Die Datei <code>filagram-app.bin</code> aus einem Release. Einstellungen, Nullpunkt und Kalibrierung bleiben erhalten.</div>
+      <label>Bestätigung</label>
+      <div class="with" style="justify-content:space-between"><span class="kv" id="u_mode">–</span><button id="u_toggle" type="button">–</button></div>
+      <div class="note wide" id="u_note"></div>
     </div>
   </div>
 </details>
