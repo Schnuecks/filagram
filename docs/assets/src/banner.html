@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@700;900&family=Chakra+Petch:wght@500;700&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--amber:#FFB000;--bg:#111315;--ink:#E6E3DC;--mute:#8E8A82;--line:#2A2E33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans',sans-serif}
+.frame{width:1280px;height:640px;padding:56px 64px;display:flex;gap:56px;align-items:center;position:relative;overflow:hidden;
+ background:radial-gradient(700px 500px at 88% 40%,rgba(255,176,0,.10),transparent 70%),var(--bg)}
+.frame:before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:32px 32px}
+.left{flex:1 1 0;position:relative}
+.brand{display:flex;align-items:center;gap:12px;font-family:'Chakra Petch';font-weight:700;font-size:22px;letter-spacing:.16em}
+.dot{width:13px;height:13px;border-radius:50%;background:var(--amber);box-shadow:0 0 14px var(--amber)}
+.kick{margin-top:44px;font-family:'Chakra Petch';font-size:15px;letter-spacing:.22em;color:var(--amber)}
+h1{margin:16px 0 0;font-family:'Chakra Petch';font-weight:700;font-size:62px;line-height:1;letter-spacing:-.01em}
+p{margin:22px 0 0;font-size:19px;line-height:1.55;color:#B7B3AA;max-width:470px}
+.panel{flex:0 0 500px;position:relative;background:linear-gradient(180deg,#2A2D31,#1B1D20);border:1px solid #3A3E44;border-radius:18px;padding:24px;box-shadow:0 40px 80px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.08)}
+.top{display:flex;justify-content:space-between;font-family:'Chakra Petch';font-size:12px;letter-spacing:.16em;color:var(--mute)}
+.on{display:inline-flex;gap:8px;align-items:center}.on i{width:8px;height:8px;border-radius:50%;background:#3DDC84;box-shadow:0 0 8px #3DDC84}
+.lcd{margin-top:16px;background:#0B0A06;border-radius:10px;padding:22px;border:1px solid #000;box-shadow:inset 0 0 30px rgba(255,176,0,.12)}
+.lcdh{display:flex;justify-content:space-between;font-family:'Chakra Petch';font-size:12px;letter-spacing:.14em;color:var(--amber);opacity:.75}
+.big{margin-top:6px;font-family:'Doto';font-weight:900;font-size:104px;line-height:1;color:var(--amber);text-shadow:0 0 18px rgba(255,176,0,.55)}
+.big small{font-size:.4em}
+.bar{margin-top:16px;height:10px;background:#2A2208;border-radius:2px;overflow:hidden}.bar b{display:block;width:61%;height:100%;background:var(--amber);box-shadow:0 0 10px var(--amber)}
+.scale{display:flex;justify-content:space-between;margin-top:8px;font-family:'Doto';font-weight:700;font-size:14px;color:var(--amber);opacity:.7}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.tile{background:#15171A;border:1px solid #33373C;border-radius:8px;padding:12px}
+.tile div:first-child{font-size:11px;letter-spacing:.14em;color:var(--mute)}
+.tile div:last-child{margin-top:5px;font-family:'Chakra Petch';font-weight:700;font-size:15px}
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="left">
+    <div class="brand"><span class="dot"></span>SPOOLSTATION</div>
+    <div class="kick">MEASURE · IDENTIFY · REPORT</div>
+    <h1>Precision for<br>the spool shelf.</h1>
+    <p>Reads the OpenPrintTag on your filament, weighs what is left and keeps Spoolman up to date. No soldering.</p>
+  </div>
+  <div class="panel">
+    <div class="top"><span>SPS-1 · NET</span><span class="on"><i></i>ONLINE</span></div>
+    <div class="lcd">
+      <div class="lcdh"><span>REMAINING</span><span>PLA · GALAXY SILVER</span></div>
+      <div class="big">612<small> g</small></div>
+      <div class="bar"><b></b></div>
+      <div class="scale"><span>0</span><span>61 %</span><span>1000</span></div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><div>TAG</div><div style="color:#3DDC84">OPT ✓</div></div>
+      <div class="tile"><div>SPOOLMAN</div><div>SYNCED</div></div>
+      <div class="tile"><div>EMPTY</div><div>FROM TAG</div></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

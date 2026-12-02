@@ -1,20 +1,47 @@
+<p align="center">
+  <img src="docs/assets/banner.png" alt="Spoolstation: reads the OpenPrintTag on your filament, weighs what is left and keeps Spoolman up to date" width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/OpenPrintTag-NFC--V-FFB000?style=flat-square&labelColor=111315" alt="OpenPrintTag NFC-V">
+  <img src="https://img.shields.io/badge/scale-5%20kg-FFB000?style=flat-square&labelColor=111315" alt="Scale 5 kg">
+  <img src="https://img.shields.io/badge/Spoolman-optional-FFB000?style=flat-square&labelColor=111315" alt="Spoolman optional">
+  <img src="https://img.shields.io/badge/soldering-none-FFB000?style=flat-square&labelColor=111315" alt="No soldering">
+</p>
+
 # Spoolstation
 
-A station next to the 3D printer that reads and writes [OpenPrintTag](https://specs.openprinttag.org)
-NFC-V tags on filament spools, weighs the spool, calculates remaining filament and keeps
+A station next to the 3D printer. Put a spool on it: it reads and writes the
+[OpenPrintTag](https://specs.openprinttag.org) NFC-V tag, weighs the spool, calculates the remaining filament and keeps
 [Spoolman](https://github.com/Donkie/Spoolman) up to date — or works completely standalone.
 
-## Hardware (zero-solder M5Stack Grove setup)
+<img src="docs/assets/modes.png" alt="01 Identify: reads and writes OpenPrintTag tags. 02 Measure: 5 kg load cell with 2-point calibration. 03 Report: sends tags and weights to Spoolman." width="100%">
 
-* **Controller:** M5Stack AtomS3 Lite (`C124`, ESP32-S3FN8)
-* **Scale:** M5Stack Unit Mini Scales (`U177`, 5 kg load cell + HX711 over I²C)
-* **NFC-V reader:** M5Stack Unit NFC (`U216`, ST25R3916 over I²C, ISO 15693)
-* **Bus splitter:** M5Stack Grove Hub (`U006`, 1-to-3) + 3 Grove cables
-* **Fasteners:** 2× `ISO 7380 M3×10` (base, `M3×12` with rubber feet) + 2× `ISO 7380 M3×8` (plate) button-head screws and the 4 M3 hex nuts included with the U177
+## Build one
 
-The full shopping list with links, rough prices and shops is in [BOM.md](BOM.md).
+Four plug-in M5Stack units, a printed housing and four screws. No soldering.
 
-All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `cover`, `cable_bridge`, and the quick `fit` test piece) and print 100 % support-free.
+| Part | SKU | Role |
+|---|---|---|
+| AtomS3 Lite | `C124` | Controller (ESP32-S3) |
+| Mini Scales Unit | `U177` | 5 kg load cell + HX711 |
+| NFC Universal Unit | `U216` | ST25R3916, reads ISO 15693 tags |
+| Grove Hub 1→3 | `U006` | Connects the three units |
+
+**[Put all four in the M5Stack cart](https://shop.m5stack.com/cart/43743077957889:1,44304713744641:1,48592853205249:1,16804756291674:1)** (about 30 €) or see **[BOM.md](BOM.md)** for EU shops, screws, rubber feet and parts that are easy to confuse.
+
+Screws: 2× `ISO 7380 M3×10` for the base (`M3×12` with rubber feet) and 2× `ISO 7380 M3×8` for the plate. The 4 M3 nuts come with the U177.
+
+All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `cover`, `cable_bridge`, and the quick `fit` test piece) and print 100 % support-free. Releases include ready STL files.
+
+## Set up
+
+```text
+> PRINT HOUSING ........ base, plate, cone, cover · PLA or PETG · no supports
+> CONNECT GROVE ........ Atom → Hub → scale + NFC · 4 screws
+> FLASH VIA BROWSER .... install page, then enter your Wi-Fi
+> SPOOLSTATION.LOCAL ... READY
+```
 
 ## Features
 
