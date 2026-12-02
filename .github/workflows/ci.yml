@@ -159,7 +159,7 @@ jobs:
         run: |
           mkdir -p models
           pids=""
-          for p in base plate cone cable_bridge fit; do
+          for p in base plate cone cover cable_bridge fit; do
             openscad -D "part=\"$p\"" -o "models/station-$p.stl" hardware/station.scad &
             pids="$pids $!"
           done
@@ -185,3 +185,32 @@ jobs:
       # This job runs as root; hand the workspace back for the next checkout as the runner user
       - if: always()
         run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
+
+  release:
+    # On a version tag: publish the flash image and the printable parts as a GitHub release,
+    # so builders download ready STL files instead of installing OpenSCAD
+    needs: [firmware, models]
+    if: github.ref_type == 'tag'
+    runs-on: [self-hosted, hessis]
+    container:
+      image: alpine:3
+    permissions:
+      contents: write
+    steps:
+      - run: apk add --no-cache github-cli
+      - uses: actions/download-artifact@v7
+        with:
+          name: spoolstation-esp32s3
+          path: release
+      - uses: actions/download-artifact@v7
+        with:
+          name: station-models
+          path: release
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "Spoolstation ${GITHUB_REF_NAME#v}" --generate-notes release/*
+      - if: always()
+        run: rm -rf release

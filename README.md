@@ -10,9 +10,11 @@ NFC-V tags on filament spools, weighs the spool, calculates remaining filament a
 * **Scale:** M5Stack Unit Mini Scales (`U177`, 5 kg load cell + HX711 over I²C)
 * **NFC-V reader:** M5Stack Unit NFC (`U216`, ST25R3916 over I²C, ISO 15693)
 * **Bus splitter:** M5Stack Grove Hub (`U006`, 1-to-3) + 3 Grove cables
-* **Fasteners:** 6–8× `ISO 7380 M3×10` button-head screws (or `M3×12`) + the 4 M3 hex nuts included with the U177 (plus 2–4 extra M3 nuts for the base)
+* **Fasteners:** 2× `ISO 7380 M3×10` (base, `M3×12` with rubber feet) + 2× `ISO 7380 M3×8` (plate) button-head screws and the 4 M3 hex nuts included with the U177
 
-All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `cable_bridge`, and the quick `fit` test piece) and print 100 % support-free.
+The full shopping list with links, rough prices and shops is in [BOM.md](BOM.md).
+
+All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `cover`, `cable_bridge`, and the quick `fit` test piece) and print 100 % support-free.
 
 ## Features
 

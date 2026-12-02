@@ -9,7 +9,7 @@
 //   - M5Stack AtomS3 Lite (C124): 24 x 24 x 9.5 mm (USB-C above Grove on one edge, button on top)
 //
 // Fasteners (ISO 7380 button-head M3):
-//   - 2 x M3x12 for the base floor -> U177 flat -Y ledge (+ 2 integrated LEGO snap-pins on the high +Y Grove end!)
+//   - 2 x M3x10 (M3x12 only with rubber feet) for the base floor -> U177 flat -Y ledge (+ 2 integrated LEGO snap-pins on the high +Y Grove end!)
 //   - 2 (diagonal) or 4 x M3x8 for the weighing plate -> U177 load block's middle captive M3 nut slots (±8, ±4 mm)
 //   - 4 to 6 x M3 hex nuts (4 included with U177 cover 2 base + 2 diagonal plate screws; add 2 extra for all 4 plate screws)
 //
@@ -47,7 +47,7 @@ u177_base_h = 8.0;
 u177_air = 4.0;             // gap between base block and load block
 u177_load_len = 32.0;       // load block, flush with +Y (Grove) end of base block (y = 8..40 from -Y end!)
 u177_load_h = 6.0;
-// Base block: 2 x M3x12 screws at open flat -Y ledge (y = 4) + 2 x LEGO snap-pins at high +Y Grove end (y = 36)
+// Base block: 2 x M3x10 screws (M3x12 only with rubber feet) at open flat -Y ledge (y = 4) + 2 x LEGO snap-pins at high +Y Grove end (y = 36)
 u177_base_holes = [[-8, 4], [8, 4]];
 u177_base_pins = [[-8, 36], [8, 36]];
 // Load block (y = 8..40, centre y = 24): 4 official middle M3 holes with built-in side-loading hex nut pockets!
@@ -118,7 +118,7 @@ u177_play = 0.08;           // snug base alignment collar around U177 (prevents 
 // Fasteners (ISO 7380 M3 button head: head Ø max 5.7 mm, height max 1.65 mm)
 m3_hole_d = 3.4;
 m3_head_d = 6.4;            // 5.7 mm max head + 0.7 mm clearance
-m3_cb_base = 2.4;           // base counterbore depth (1.8 mm web + 8.0 mm U177 + 2.2 mm nut = 12.0 mm -> M3x12!)
+m3_cb_base = 2.4;           // base counterbore depth; M3x10 holds, M3x12 sticks out below and needs rubber feet
 m3_cb_plate = 5.5;          // plate counterbore inside 10.0 mm stack -> 4.5 mm web (M3x8 engages side nut, clears beam!)
 bridge_step = 0.25;         // per-step height for support-free stepped counterbore bridge
 
@@ -290,7 +290,7 @@ module base() {
         translate([-32.0, console_y_back - wall_t - 4, 12.0])
             cube([14.0, wall_t + 8, base_h]);
 
-        // 2 x ISO 7380 M3x12 screw holes for U177 flat -Y ledge (open on top, zero collision with upper block!)
+        // 2 x ISO 7380 M3x10 screw holes for U177 flat -Y ledge (open on top, zero collision with upper block!)
         for (p = u177_base_holes)
             translate([p[0], u177_y0 + p[1], 0])
                 m3_iso7380_cut(floor_t, m3_cb_base, from_bottom = true);
