@@ -3,6 +3,22 @@
 All parts print without supports. The STL files are already in print orientation: download them from the
 [latest release](../../releases/latest), or render them from [`hardware/station.scad`](hardware/station.scad).
 
+## Ready-to-slice projects
+
+Each release also contains two 3MF projects with all parts and the per-part settings below already applied:
+
+* `spoolstation-bambu-orca.3mf` for Bambu Studio and OrcaSlicer
+* `spoolstation-prusaslicer.3mf` for PrusaSlicer
+
+Open the file, choose your printer and your filament profile, then arrange the parts (the parts do not all fit
+on one bed; Bambu Studio and OrcaSlicer can spread them over several plates). The settings are stored on each
+part, so they stay when you change the printer. The `fit` test piece is not included.
+
+## Bed size
+
+The largest part is the `base` with a footprint of 156 × 210 mm, followed by the `plate` at Ø 170 mm.
+The base needs a bed of at least about 160 × 215 mm; it does not fit on 180 × 180 mm beds.
+
 ## Material
 
 **PETG** is recommended: it is tougher than PLA and does not creep under the constant load of a spool.
