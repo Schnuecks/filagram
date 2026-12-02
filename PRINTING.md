@@ -7,12 +7,12 @@ All parts print without supports. The STL files are already in print orientation
 
 Each release also contains two 3MF projects with all parts and the per-part settings below already applied:
 
-* `spoolstation-bambu-orca.3mf` for Bambu Studio and OrcaSlicer
+* `spoolstation-bambu-p2s.3mf` for Bambu Studio and OrcaSlicer: a project for the Bambu Lab P2S (0.4 mm nozzle, Bambu PETG Basic) with one plate for the base, one for the plate and one for the small parts. On another Bambu printer with a 256 × 256 mm bed, switch the printer after opening.
 * `spoolstation-prusaslicer.3mf` for PrusaSlicer
 
-Open the file, choose your printer and your filament profile, then arrange the parts (the parts do not all fit
-on one bed; Bambu Studio and OrcaSlicer can spread them over several plates). The settings are stored on each
-part, so they stay when you change the printer. The `fit` test piece is not included.
+In PrusaSlicer, choose your printer and filament profile after opening and arrange the parts; they do not all
+fit on one bed. The settings are stored on each part, so they stay when you change the printer or filament.
+The `fit` test piece is not included.
 
 ## Bed size
 
