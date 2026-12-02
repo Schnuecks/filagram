@@ -187,8 +187,8 @@ jobs:
         run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   projects:
-    # Ready-to-slice 3MF projects (PrusaSlicer, Bambu Studio / OrcaSlicer) with the
-    # per-part settings from PRINTING.md, built from the rendered STL files
+    # Ready-to-slice Bambu Studio / OrcaSlicer project with the per-part settings
+    # from PRINTING.md, built from the rendered STL files
     needs: models
     runs-on: [self-hosted, hessis]
     container:

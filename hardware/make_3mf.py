@@ -3,11 +3,9 @@
 
 Usage: make_3mf.py <stl dir> <out dir>
 
-Writes two files with every part and the per-part settings from PRINTING.md
+Writes one file with every part and the per-part settings from PRINTING.md
 stored as per-object settings:
 
-  spoolstation-prusaslicer.3mf   PrusaSlicer (Metadata/Slic3r_PE_model.config); works
-                                 with any printer and filament profile the user picks
   spoolstation-bambu-p2s.3mf     Bambu Studio / OrcaSlicer project for a Bambu Lab P2S
                                  with 0.4 mm nozzle and Bambu PETG Basic, one plate per
                                  group of parts. Bambu Studio only reads settings and
@@ -27,7 +25,7 @@ from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 # Base settings for every part (PRINTING.md), then the changes per part.
-# Keys: (PrusaSlicer, Bambu Studio / OrcaSlicer).
+# Values and keys are pairs; only the second entry (Bambu Studio / OrcaSlicer) is used.
 BASE = {
     "layer_height": ("0.2", "0.2"),
     "walls": ("3", "3"),
@@ -56,8 +54,6 @@ PARTS = [
     ("cover", {}),
     ("cable_bridge", {}),
 ]
-GAP = 10.0  # mm between parts in the row they are placed in (PrusaSlicer)
-
 # Bambu project: one plate per group, positions of the part centres on a 256 x 256 mm bed
 BED = 256.0
 PLATES = [
@@ -135,41 +131,6 @@ RELS = """<?xml version="1.0" encoding="UTF-8"?>
 def settings(changes, which):
     merged = dict(BASE, **changes)
     return [(KEYS[k][which], v[which]) for k, v in merged.items()]
-
-
-def model_xml(objects):
-    """The 3MF core model: one object per part, placed in a row along x."""
-    items, resources, x = [], [], 0.0
-    for oid, (name, vertices, triangles, width) in enumerate(objects, start=1):
-        resources.append(f'<object id="{oid}" name={quoteattr(name)} type="model">{mesh_xml(vertices, triangles)}</object>')
-        tx = x + width / 2
-        items.append(f'<item objectid="{oid}" transform="1 0 0 0 1 0 0 0 1 {tx:.3f} 0 0" printable="1"/>')
-        x += width + GAP
-    return (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
-        '<metadata name="Title">Spoolstation</metadata>\n'
-        f'<resources>{"".join(resources)}</resources>\n'
-        f'<build>{"".join(items)}</build>\n'
-        "</model>\n"
-    )
-
-
-def prusa_config(objects):
-    out = ['<?xml version="1.0" encoding="UTF-8"?>', "<config>"]
-    for oid, (name, _, triangles, _) in enumerate(objects, start=1):
-        changes = dict(PARTS)[name]
-        out.append(f' <object id="{oid}" instances_count="1">')
-        out.append(f'  <metadata type="object" key="name" value={quoteattr(name)}/>')
-        for key, value in settings(changes, 0):
-            out.append(f'  <metadata type="object" key="{key}" value={quoteattr(value)}/>')
-        out.append(f'  <volume firstid="0" lastid="{len(triangles) - 1}">')
-        out.append(f'   <metadata type="volume" key="name" value={quoteattr(name)}/>')
-        out.append('   <metadata type="volume" key="volume_type" value="ModelPart"/>')
-        out.append("  </volume>")
-        out.append(" </object>")
-    out.append("</config>")
-    return "\n".join(out) + "\n"
 
 
 def plate_origin(index, count):
@@ -285,14 +246,6 @@ def bambu_files(objects, project_settings):
     return files
 
 
-def write(path, model, config_name, config):
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", CONTENT_TYPES)
-        z.writestr("_rels/.rels", RELS)
-        z.writestr("3D/3dmodel.model", model)
-        z.writestr(f"Metadata/{config_name}", config)
-
-
 def main():
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
@@ -304,8 +257,6 @@ def main():
         vertices, width = centre(vertices)
         objects.append((name, vertices, triangles, width))
         print(f"{name}: {len(vertices)} vertices, {len(triangles)} triangles")
-    model = model_xml(objects)
-    write(out_dir / "spoolstation-prusaslicer.3mf", model, "Slic3r_PE_model.config", prusa_config(objects))
     project_settings = (Path(__file__).parent / "bambu" / "project_settings.config").read_text()
     with zipfile.ZipFile(out_dir / "spoolstation-bambu-p2s.3mf", "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", CONTENT_TYPES)
