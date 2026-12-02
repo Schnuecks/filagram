@@ -2,7 +2,8 @@
 //! the checks of an uploaded app image and the entries of the OTA data partition that select
 //! the app to boot.
 //!
-//! * [`check_header`] looks at the first bytes of an image: magic byte, chip and appended hash.
+//! * [`check_header`] looks at the first bytes of an image: magic byte, chip, appended hash and
+//!   the app description, which only apps have.
 //! * [`ImageHash`] hashes an image while it streams in and compares the SHA-256 the build
 //!   appends as its last 32 bytes.
 //! * [`select`] works out the OTA data entry that makes the bootloader start a given OTA slot,
@@ -16,8 +17,11 @@ use sha2::{Digest, Sha256};
 pub const IMAGE_MAGIC: u8 = 0xE9;
 /// Chip ID of the ESP32-S3 in the image header.
 pub const CHIP_ESP32S3: u16 = 9;
-/// Bytes of the image header the checks need.
-pub const HEADER_LEN: usize = 24;
+/// Bytes at the start of an image the checks need: the image header, the header of the first
+/// segment and the magic word of the app description that starts that segment.
+pub const HEADER_LEN: usize = 36;
+/// Magic word of `esp_app_desc_t`; only apps have it, a bootloader image does not.
+pub const APP_DESC_MAGIC: u32 = 0xABCD_5432;
 /// Size of one entry in the OTA data partition; the two copies are a flash sector apart.
 pub const ENTRY_LEN: usize = 32;
 /// Offset of the second copy in the OTA data partition.
@@ -36,6 +40,9 @@ pub fn check_header(header: &[u8], chip: u16) -> Result<(), &'static str> {
     }
     if header[23] != 1 {
         return Err("no_hash");
+    }
+    if u32::from_le_bytes([header[32], header[33], header[34], header[35]]) != APP_DESC_MAGIC {
+        return Err("not_an_app");
     }
     Ok(())
 }
@@ -191,7 +198,12 @@ mod tests {
         h[0] = IMAGE_MAGIC;
         h[12..14].copy_from_slice(&CHIP_ESP32S3.to_le_bytes());
         h[23] = 1;
+        h[32..36].copy_from_slice(&APP_DESC_MAGIC.to_le_bytes());
         assert_eq!(check_header(&h, CHIP_ESP32S3), Ok(()));
+        // A bootloader image: same chip and hash, but no app description
+        h[32] = 0;
+        assert_eq!(check_header(&h, CHIP_ESP32S3), Err("not_an_app"));
+        h[32..36].copy_from_slice(&APP_DESC_MAGIC.to_le_bytes());
         assert_eq!(check_header(&h, 0), Err("wrong_chip"));
         h[23] = 0;
         assert_eq!(check_header(&h, CHIP_ESP32S3), Err("no_hash"));
