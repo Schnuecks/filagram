@@ -28,6 +28,10 @@
 //! while it powers up. The LED in the Atom flashes green when the zero is stored. Without
 //! a stored zero the weight at start becomes zero. The button on the unit sets and stores
 //! the zero too.
+//!
+//! Update: the web page uploads a new firmware, which goes into the other OTA slot and is
+//! switched to after the button confirms it (`ota.rs`). While an update or the opening of
+//! updates waits for the button, a press confirms that instead of setting the zero.
 
 #![no_std]
 #![no_main]
@@ -40,6 +44,7 @@ mod improv;
 mod json;
 mod mdns;
 mod net;
+mod ota;
 mod settings;
 mod spoolman;
 mod state;
@@ -51,7 +56,7 @@ use core::fmt::Write as _;
 
 use esp_backtrace as _;
 use esp_bootloader_esp_idf::partitions::{
-    self, DataPartitionSubType, FlashStorage, PARTITION_TABLE_MAX_LEN, PartitionType,
+    self, AppPartitionSubType, DataPartitionSubType, FlashStorage, PARTITION_TABLE_MAX_LEN, PartitionType,
 };
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{Input, InputConfig, Pull};
@@ -144,6 +149,18 @@ fn main() -> ! {
             .map(|e| e.offset());
         let stored = load_settings(&mut flash);
         let stored_zero = load_zero(&mut flash);
+        let layout = ota_layout(&mut flash);
+        match &layout {
+            Some(l) => line!(
+                "update: running OTA slot {}, updates go to slot {} at 0x{:x} ({} KiB)",
+                l.running,
+                l.target,
+                l.target_addr,
+                l.target_size / 1024
+            ),
+            None => line!("update: no OTA partitions; flash once over USB to enable updates"),
+        }
+        ota::init(layout);
         line!("settings: {}", if stored.is_some() { "from flash" } else { "built in" });
         settings::init(stored);
         (base, stored_zero)
@@ -307,9 +324,20 @@ fn main() -> ! {
     let mut write_seq = 0u32;
     let mut last_led = RGB8::default();
     loop {
+        if ota::phase() == ota::Phase::Receiving {
+            run_update(&button, &mut scale, &delay, &mut led);
+            last_led = RGB8::default();
+            continue;
+        }
         let reading = read_average(&mut scale, &delay, SAMPLES, || {
             atom_pressed |= button.is_low();
         });
+        if matches!(ota::phase(), ota::Phase::Receiving | ota::Phase::Confirm | ota::Phase::Activate) {
+            run_update(&button, &mut scale, &delay, &mut led);
+            atom_pressed = false;
+            last_led = RGB8::default();
+            continue;
+        }
         if state::take_tare_request() {
             line!("zero requested from the web page");
             zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
@@ -397,7 +425,11 @@ fn main() -> ! {
                 delay.delay_millis(10);
             }
             atom_pressed = false;
-            zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
+            if ota::open_pending() {
+                open_updates(&delay, &mut led);
+            } else {
+                zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
+            }
             last_led = RGB8::default();
             continue;
         }
@@ -424,7 +456,11 @@ fn main() -> ! {
 
         let pressed = scale.button_pressed().unwrap_or(false);
         if pressed && !was_pressed {
-            zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
+            if ota::open_pending() {
+                open_updates(&delay, &mut led);
+            } else {
+                zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
+            }
             last_led = RGB8::default();
         }
         was_pressed = pressed;
@@ -433,12 +469,136 @@ fn main() -> ! {
             poll_tag(&mut nfc, &mut tag_uid, &mut spool, settings::spoolman_configured());
         }
 
-        let desired_led = status_led_color(state::ip().is_some(), tag_uid.is_some(), spool.is_some());
+        let desired_led = if ota::open_pending() {
+            // Blue blinks while the button is to open updates
+            if (ota::now_ms() / 500) % 2 == 0 { RGB8::new(0, 0, 45) } else { RGB8::default() }
+        } else {
+            status_led_color(state::ip().is_some(), tag_uid.is_some(), spool.is_some())
+        };
         if desired_led != last_led {
             let _ = led.write([desired_led]);
             last_led = desired_led;
         }
     }
+}
+
+/// Writes the sectors core 1 receives, waits for the button if needed, then selects the new
+/// OTA slot and restarts. Returns when the update failed or ended without restarting.
+fn run_update(
+    button: &Input<'_>,
+    scale: &mut Scale<'_, '_>,
+    delay: &Delay,
+    led: &mut impl SmartLedsWrite<Color = RGB8>,
+) {
+    let mut was_pressed = true;
+    let mut last_job = ota::now_ms();
+    loop {
+        if let Some(job) = ota::take_job() {
+            let mut check = alloc::vec![0u32; job.words.len()];
+            let ok = flash_write_and_verify_sector(job.addr, &job.words, &mut check) && check == job.words;
+            if !ok {
+                line!("update: writing 0x{:x} failed", job.addr);
+            }
+            ota::job_done(ok);
+            last_job = ota::now_ms();
+        }
+        let now = ota::now_ms();
+        match ota::phase() {
+            ota::Phase::Receiving => {
+                let on = (now / 250) % 2 == 0;
+                let _ = led.write([if on { RGB8::new(45, 25, 0) } else { RGB8::default() }]);
+                // Core 1 gives up on its own; this only keeps the loop from waiting forever
+                if now - last_job > 60_000 {
+                    ota::fail("stalled");
+                }
+            }
+            ota::Phase::Confirm => {
+                let on = (now / 150) % 2 == 0;
+                let _ = led.write([if on { RGB8::new(45, 25, 0) } else { RGB8::default() }]);
+                let pressed = button.is_low() || scale.button_pressed().unwrap_or(false);
+                if pressed && !was_pressed {
+                    while button.is_low() {
+                        delay.delay_millis(10);
+                    }
+                    line!("update: confirmed with the button");
+                    ota::confirm();
+                }
+                was_pressed = pressed;
+                if ota::confirm_expired() {
+                    line!("update: not confirmed within a minute, discarded");
+                    ota::fail("not_confirmed");
+                }
+            }
+            ota::Phase::Activate => {
+                // Time for core 1 to send its answer before the restart
+                delay.delay_millis(1000);
+                if activate_update() {
+                    line!("update: new firmware selected, restarting");
+                    let _ = led.write([RGB8::new(0, 45, 0)]);
+                    delay.delay_millis(300);
+                    esp_hal::system::software_reset();
+                }
+                line!("update: could not select the new firmware");
+                ota::fail("select_failed");
+            }
+            ota::Phase::Idle | ota::Phase::Failed => {
+                if ota::phase() == ota::Phase::Failed {
+                    flash_led(led, delay, RGB8::new(45, 0, 0), 3);
+                }
+                return;
+            }
+        }
+        delay.delay_millis(1);
+    }
+}
+
+/// Writes the OTA data entry that makes the bootloader start the updated slot.
+fn activate_update() -> bool {
+    let Some(layout) = ota::layout() else {
+        return false;
+    };
+    let (entry, copy) = espota::select(layout.seqs, layout.target);
+    let words: alloc::vec::Vec<u32> =
+        entry.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect();
+    let mut check = alloc::vec![0u32; words.len()];
+    let addr = layout.otadata_addr + copy as u32 * espota::SECOND_ENTRY_OFFSET;
+    flash_write_and_verify_sector(addr, &words, &mut check) && check == words
+}
+
+/// The button was pressed while opening updates waited for it.
+fn open_updates(delay: &Delay, led: &mut impl SmartLedsWrite<Color = RGB8>) {
+    ota::open_done();
+    settings::set_update_open(true);
+    settings::request_save();
+    line!("update: updates over the network no longer need the button");
+    flash_led(led, delay, RGB8::new(0, 45, 0), 3);
+}
+
+/// The OTA slots from the partition table: which one runs (from the MMU) and where the other
+/// one is. `None` with the old table, which has a single factory app.
+fn ota_layout(flash: &mut FlashStorage<'_>) -> Option<ota::Layout> {
+    let mut buffer = [0u8; PARTITION_TABLE_MAX_LEN];
+    let table = partitions::read_partition_table(flash, &mut buffer).ok()?;
+    let otadata = table.find_partition(PartitionType::Data(DataPartitionSubType::Ota)).ok()??;
+    let slot0 = table.find_partition(PartitionType::App(AppPartitionSubType::Ota0)).ok()??;
+    let slot1 = table.find_partition(PartitionType::App(AppPartitionSubType::Ota1)).ok()??;
+    let booted = table.booted_partition().ok()??;
+    let running = if booted.offset() == slot1.offset() { 1 } else { 0 };
+    let target = if running == 0 { slot1 } else { slot0 };
+    let mut seqs = [None; 2];
+    for (i, seq) in seqs.iter_mut().enumerate() {
+        let mut entry = [0u8; espota::ENTRY_LEN];
+        otadata.as_flash_region(flash).read(i as u32 * espota::SECOND_ENTRY_OFFSET, &mut entry).ok()?;
+        *seq = espota::sequence(&entry);
+    }
+    Some(ota::Layout {
+        running,
+        target: 1 - running,
+        target_addr: target.offset(),
+        target_size: target.len(),
+        otadata_addr: otadata.offset(),
+        seqs,
+    })
 }
 
 type Scale<'b, 'd> = MiniScales<SharedI2c<'b, 'd>>;

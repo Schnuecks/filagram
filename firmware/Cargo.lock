@@ -1255,6 +1255,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "espota"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "ff"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1262,6 +1269,35 @@ checksum = "c0b50bfb653653f9ca9095b427bed08ab8d75a137839d9ad64eb11810d5b6393"
 dependencies = [
  "rand_core 0.6.4",
  "subtle",
+]
+
+[[package]]
+name = "filagram-firmware"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "embassy-executor",
+ "embassy-futures",
+ "embassy-net",
+ "embassy-time",
+ "embedded-hal 1.0.0",
+ "embedded-io-async 0.7.0",
+ "embedded-tls",
+ "esp-alloc",
+ "esp-backtrace",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "esp-hal-smartled",
+ "esp-println",
+ "esp-radio",
+ "esp-rtos",
+ "espota",
+ "m5scales",
+ "openprinttag",
+ "rand_core 0.6.4",
+ "smart-leds-trait",
+ "st25r3916",
+ "static_cell",
 ]
 
 [[package]]
@@ -2114,34 +2150,6 @@ checksum = "f39bb07107650fb128f05f033a97212e946a3c0625cc729c97ed586bf7f226a3"
 dependencies = [
  "somni-expr",
  "somni-parser",
-]
-
-[[package]]
-name = "filagram-firmware"
-version = "0.1.0"
-dependencies = [
- "critical-section",
- "embassy-executor",
- "embassy-futures",
- "embassy-net",
- "embassy-time",
- "embedded-hal 1.0.0",
- "embedded-io-async 0.7.0",
- "embedded-tls",
- "esp-alloc",
- "esp-backtrace",
- "esp-bootloader-esp-idf",
- "esp-hal",
- "esp-hal-smartled",
- "esp-println",
- "esp-radio",
- "esp-rtos",
- "m5scales",
- "openprinttag",
- "rand_core 0.6.4",
- "smart-leds-trait",
- "st25r3916",
- "static_cell",
 ]
 
 [[package]]

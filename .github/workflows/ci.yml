@@ -64,7 +64,7 @@ jobs:
       - run: cargo fmt --manifest-path firmware/Cargo.toml --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: cargo build --locked --lib -p openprinttag -p m5scales -p st25r3916 -p nau7802 --target riscv32imac-unknown-none-elf
+      - run: cargo build --locked --lib -p openprinttag -p m5scales -p st25r3916 -p nau7802 -p espota --target riscv32imac-unknown-none-elf
       # Build the web page and its gzipped assets; passed to the firmware job so every
       # flash image embeds the freshly built UI
       - run: cargo clippy --locked --release -p filagram-web --target wasm32-unknown-unknown -- -D warnings
@@ -118,6 +118,7 @@ jobs:
       - name: Create flash image
         run: |
           /home/esp/.cargo/bin/espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 8mb \
+            --partition-table partitions.csv \
             /cargo-target/xtensa-esp32s3-none-elf/release/filagram "$GITHUB_WORKSPACE/filagram-esp32s3.bin"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -235,6 +236,8 @@ jobs:
         with:
           name: print-projects
           path: release
+      # The app part alone, for updates from the station's web page
+      - run: dd if=release/filagram-esp32s3.bin of=release/filagram-app.bin bs=4096 skip=16
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}

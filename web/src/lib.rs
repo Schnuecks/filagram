@@ -8,6 +8,7 @@
 
 mod form;
 mod settings;
+mod update;
 
 use std::cell::Cell;
 use std::fmt::Write as _;
@@ -50,6 +51,7 @@ pub fn start() {
     init_fast_write();
     form::start();
     settings::start();
+    update::start();
     spawn_local(async {
         loop {
             if tick().await.is_err() {
@@ -212,6 +214,7 @@ async fn tick() -> Result<(), JsValue> {
     write_button().set_disabled(busy || form::busy() || (WRITABLE.get().is_none() && !SPOOLMAN_READY.get()));
     form::tick(&s, busy);
     settings::tick(&s);
+    update::tick(&s);
 
     let ready = get(&s, "nfc_ready").as_bool() == Some(true);
     let minutes = (num(&s, "uptime_s").unwrap_or(0.0) / 60.0).floor();

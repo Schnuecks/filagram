@@ -1,5 +1,5 @@
 //! Just enough JSON to read Spoolman's answers and web requests: members of an object by
-//! name, strings and numbers. Values stay slices of the text, so nothing is copied but
+//! name, strings, numbers and booleans. Values stay slices of the text, so nothing is copied but
 //! decoded strings.
 
 use alloc::string::String;
@@ -68,6 +68,15 @@ pub fn string(obj: &str, key: &str) -> Option<String> {
 /// A member that is a number.
 pub fn number(obj: &str, key: &str) -> Option<f64> {
     member(obj, key)?.parse().ok()
+}
+
+/// A member that is `true` or `false`.
+pub fn boolean(obj: &str, key: &str) -> Option<bool> {
+    match member(obj, key)? {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
 }
 
 /// Length of a string body up to (not including) its closing quote; the opening one is gone.

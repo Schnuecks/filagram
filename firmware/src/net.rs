@@ -4,8 +4,9 @@
 //! `filagram.local` via mDNS and serves a gzip-compressed live page on port 80: `/` is
 //! the page with its WebAssembly (built from the `web` crate by `cargo xtask web`),
 //! `/api/status` the data as JSON, `/api/tare` sets the zero, `/api/calibrate` runs a 2-point
-//! calibration, `/api/write` writes the filament weight, `/api/tag` writes a whole tag and
-//! `/api/settings` stores the Spoolman address.
+//! calibration, `/api/write` writes the filament weight, `/api/tag` writes a whole tag,
+//! `/api/settings` stores the Spoolman address, `/api/update` takes a new firmware and
+//! `/api/update/open` opens or closes updates without the button (see `ota.rs`).
 
 use alloc::string::String;
 use alloc::vec;
@@ -226,15 +227,21 @@ async fn http_task(stack: Stack<'static>) {
         // On the heap, like the Spoolman buffers, to keep the task's future small
         let mut request = vec![0u8; REQUEST_MAX];
         let mut len = 0;
+        let mut upload = false;
         while len < request.len() {
             match socket.read(&mut request[len..]).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => len += n,
             }
-            if let Some(end) = request[..len].windows(4).position(|w| w == b"\r\n\r\n")
-                && len >= end + 4 + content_length(&request[..end])
-            {
-                break;
+            if let Some(end) = request[..len].windows(4).position(|w| w == b"\r\n\r\n") {
+                // A firmware image is far larger than the buffer: it streams on from here
+                if request_line(&request[..len]) == Some(("POST", "/api/update")) {
+                    upload = true;
+                    break;
+                }
+                if len >= end + 4 + content_length(&request[..end]) {
+                    break;
+                }
             }
         }
         let head_end = request[..len].windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(len);
@@ -242,7 +249,11 @@ async fn http_task(stack: Stack<'static>) {
         let body_start = if head_end + 4 <= len { head_end + 4 } else { len };
         let body_text = crate::json::text(&request[body_start..len]);
 
-        let response = handle_request(request_line(&request[..len]), head_bytes, body_text);
+        let response = if upload {
+            receive_update(&mut socket, head_bytes, &request[body_start..len]).await
+        } else {
+            handle_request(request_line(&request[..len]), head_bytes, body_text)
+        };
         let body = response.body.as_bytes();
         let mut head = String::new();
         let _ = write!(head, "HTTP/1.1 {}\r\n", response.status);
@@ -353,12 +364,109 @@ fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Respon
                 Response::json("400 Bad Request", Body::Owned(j))
             }
         },
+        ("POST", "/api/update/open") => match crate::json::boolean(body, "open") {
+            Some(true) if settings::update_open() => Response::json("200 OK", Body::Static(b"{\"ok\":true}")),
+            Some(true) => {
+                // Needs the button, or anyone on the network could turn the check off
+                crate::ota::request_open();
+                Response::json("202 Accepted", Body::Static(b"{\"ok\":true,\"button\":true}"))
+            }
+            Some(false) => {
+                settings::set_update_open(false);
+                settings::request_save();
+                Response::json("200 OK", Body::Static(b"{\"ok\":true}"))
+            }
+            None => Response::json("400 Bad Request", Body::Static(b"{\"ok\":false,\"error\":\"no_open\"}")),
+        },
         ("POST", "/api/spoolman/fill") => {
             state::request_fill();
             Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
         }
         _ => Response::text("404 Not Found", b"not found\n"),
     }
+}
+
+/// Streams a firmware image to core 0 sector by sector, checking its header first and its
+/// SHA-256 at the end. `first` holds the body bytes read with the head.
+async fn receive_update(socket: &mut TcpSocket<'_>, head: &[u8], first: &[u8]) -> Response {
+    // Not a type a form or a plain fetch from another site may send: the browser asks first,
+    // and the station does not answer that
+    if !header_value(head, "content-type")
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/octet-stream"))
+    {
+        return update_error("415 Unsupported Media Type", "octet_stream_required");
+    }
+    let total = content_length(head);
+    if let Err(reason) = crate::ota::begin(total) {
+        let status = if reason == "busy" { "409 Conflict" } else { "400 Bad Request" };
+        return update_error(status, reason);
+    }
+    line!("update: receiving {} bytes", total);
+    let mut sector = vec![0u8; crate::ota::SECTOR];
+    let mut fill = 0;
+    let mut index = 0;
+    let mut received = 0;
+    let mut hash = espota::ImageHash::new();
+    let mut buf = vec![0u8; 1024];
+    let mut pending = first.len().min(total);
+    buf.resize(pending.max(1024), 0);
+    buf[..pending].copy_from_slice(&first[..pending]);
+    loop {
+        let mut at = 0;
+        while at < pending {
+            let take = (crate::ota::SECTOR - fill).min(pending - at);
+            sector[fill..fill + take].copy_from_slice(&buf[at..at + take]);
+            fill += take;
+            at += take;
+            received += take;
+            if fill == crate::ota::SECTOR || received == total {
+                if index == 0
+                    && let Err(reason) = espota::check_header(&sector[..fill], espota::CHIP_ESP32S3)
+                {
+                    crate::ota::fail(reason);
+                    return update_error("400 Bad Request", reason);
+                }
+                hash.update(&sector[..fill]);
+                if !crate::ota::write_sector(index, &sector[..fill]).await {
+                    crate::ota::fail("flash_failed");
+                    return update_error("500 Internal Server Error", "flash_failed");
+                }
+                index += 1;
+                fill = 0;
+                crate::ota::progress(received);
+            }
+        }
+        if received >= total {
+            break;
+        }
+        let want = (total - received).min(1024);
+        pending = match socket.read(&mut buf[..want]).await {
+            Ok(0) | Err(_) => {
+                crate::ota::fail("connection_lost");
+                return update_error("400 Bad Request", "connection_lost");
+            }
+            Ok(n) => n,
+        };
+    }
+    if !hash.matches() {
+        crate::ota::fail("bad_hash");
+        return update_error("400 Bad Request", "bad_hash");
+    }
+    let button = crate::ota::complete(settings::update_open());
+    line!("update: image complete, {}", if button { "waiting for the button" } else { "switching" });
+    if button {
+        Response::json("202 Accepted", Body::Static(b"{\"ok\":true,\"button\":true}"))
+    } else {
+        Response::json("200 OK", Body::Static(b"{\"ok\":true,\"button\":false}"))
+    }
+}
+
+fn update_error(status: &'static str, reason: &'static str) -> Response {
+    line!("update: {}", reason);
+    let mut j = String::new();
+    let _ = write!(j, "{{\"ok\":false,\"error\":\"{}\"}}", reason);
+    Response::json(status, Body::Owned(j))
 }
 
 enum Body {
@@ -461,6 +569,26 @@ fn status_json(s: &Status) -> String {
         }
         None => j.push_str(",\"spoolman_fill\":null"),
     }
+    let update = crate::ota::snapshot();
+    let _ = write!(
+        j,
+        ",\"update\":{{\"available\":{},\"open\":{},\"phase\":\"{}\",\"received\":{},\"total\":{},\"confirm_left_s\":{},\"open_pending\":{},",
+        update.available,
+        settings::update_open(),
+        update.phase.as_str(),
+        update.received,
+        update.total,
+        update.confirm_left_s,
+        update.open_pending
+    );
+    match update.running {
+        Some(slot) => {
+            let _ = write!(j, "\"slot\":{},", slot);
+        }
+        None => j.push_str("\"slot\":null,"),
+    }
+    field_str(&mut j, "error", update.error);
+    j.push('}');
     let current = settings::get();
     j.push_str(",\"settings\":{");
     field_str(&mut j, "ssid", current.ssid.as_deref());
