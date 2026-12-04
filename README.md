@@ -52,7 +52,7 @@ All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `c
   * Live weight, tare and persistent **2-point scale calibration** stored in flash.
   * Remaining filament calculation using the tag's `empty_container_weight` or the embedded SpoolmanDB empty-spool fallback table.
   * Delta-only `consumed_weight` writes with full read-back verification, plus a full OpenPrintTag writer form (with `write_protection` check).
-  * Optional **Spoolman** integration (IPv4 or hostname via DNS): automatic tag scan reporting, gross weight updates (`/measure`) and filling the tag writer form from linked Spoolman spools.
+  * Optional **Spoolman** integration (IPv4 or hostname via DNS): automatic tag scan reporting, gross weight updates (`/measure`) and linking a tag to a Spoolman spool by its number, which fills the tag writer form from that spool.
 * **Status RGB LED:** Ambient status feedback on the AtomS3 Lite (amber offline, dim cyan ready, green OpenPrintTag, violet non-OPT tag, green/red flash on write/tare/calibration).
 
 ## Repository Layout

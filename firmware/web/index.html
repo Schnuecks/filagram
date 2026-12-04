@@ -281,7 +281,7 @@ details.card[open] > summary::after { transform: rotate(90deg); }
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
-.section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.section:first-child, .group[hidden] + .section { margin-top: 0; padding-top: 0; border-top: 0; }
 .form {
   display: grid;
   grid-template-columns: 38% 1fr;
@@ -316,6 +316,8 @@ details.card[open] > summary::after { transform: rotate(90deg); }
 .form .with { display: flex; gap: 6px; align-items: center; }
 .form .with button { flex: none; }
 .form .wide { grid-column: 1 / -1; }
+.form .group { display: contents; }
+.form .group[hidden] { display: none; }
 .kv { font-size: 14px; font-weight: 500; }
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -396,6 +398,13 @@ code {
   <summary class="label" id="tagsummary">Tag beschreiben</summary>
   <div class="panel">
     <div class="form">
+      <div class="group" id="f_sm" hidden>
+        <div class="section">Spoolman</div>
+        <label for="f_spool">Spule Nr.</label>
+        <div class="with"><input id="f_spool" type="number" min="1" step="1" inputmode="numeric" placeholder="z. B. 44"><button id="f_link" type="button">Übernehmen</button></div>
+        <div class="hint wide" id="f_spoolhint"></div>
+      </div>
+
       <div class="section">Vorlage</div>
       <label for="f_tpl">Gespeichert</label>
       <div class="with">
@@ -427,7 +436,6 @@ code {
     <div class="buttons">
       <button id="f_clear" class="spacer" type="button">Leeren</button>
       <button id="f_fromtag" type="button">Vom Tag</button>
-      <button id="f_fromspoolman" type="button" hidden>Aus Spoolman</button>
       <button id="f_write" class="primary" type="button" disabled>Auf Tag schreiben</button>
     </div>
     <div class="note" id="f_tagnote"></div>

@@ -379,7 +379,16 @@ fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Respon
             None => Response::json("400 Bad Request", Body::Static(b"{\"ok\":false,\"error\":\"no_open\"}")),
         },
         ("POST", "/api/spoolman/fill") => {
-            state::request_fill();
+            // `{"spool":44}` links the tag on the scale to spool 44 first; `"move":true`
+            // takes it off the spool or filament that holds it
+            let spool = match crate::json::number(body, "spool") {
+                None => None,
+                Some(id) if id.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(&id) => Some(id as u32),
+                Some(_) => {
+                    return Response::json("400 Bad Request", Body::Static(b"{\"ok\":false,\"error\":\"bad_spool\"}"));
+                }
+            };
+            state::request_fill(spool, crate::json::boolean(body, "move") == Some(true));
             Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
         }
         _ => Response::text("404 Not Found", b"not found\n"),
