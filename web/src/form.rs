@@ -483,9 +483,7 @@ fn spool_row(sm: &JsValue, tag: Option<&str>) {
         (Some(_), _, Some(id)) => {
             format!("Tag gehört zu Spule #{id}. „Verknüpfen“ hängt ihn an die eingegebene Spule.")
         }
-        (Some(_), Some("unlinked"), None) => {
-            "Tag noch keiner Spule zugeordnet. Spule wählen und „Verknüpfen“.".into()
-        }
+        (Some(_), Some("unlinked"), None) => "Tag noch keiner Spule zugeordnet. Spule wählen und „Verknüpfen“.".into(),
         (Some(_), Some("pending"), None) => "Spoolman wird gefragt …".into(),
         (Some(_), _, None) => "Spoolman nicht erreichbar. Eine Nummer lässt sich trotzdem versuchen.".into(),
     };

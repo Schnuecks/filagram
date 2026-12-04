@@ -300,9 +300,7 @@ async fn write() {
 fn lookup_text(lookup: Option<&str>, spool_id: Option<f64>, spoolman_url: Option<&str>) -> String {
     match (lookup, spool_id) {
         (Some("linked"), Some(id)) => spoolman_link(spoolman_url, id),
-        (Some("unlinked"), _) => {
-            "Tag keiner Spule zugeordnet; unter „Tag beschreiben“ eine Spule wählen".into()
-        }
+        (Some("unlinked"), _) => "Tag keiner Spule zugeordnet; unter „Tag beschreiben“ eine Spule wählen".into(),
         (Some("pending"), _) => "wird abgefragt …".into(),
         (Some("failed"), _) => "nicht erreichbar".into(),
         _ => "–".into(),
