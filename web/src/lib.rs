@@ -7,6 +7,7 @@
 //! WebAssembly and puts it next to the page in `firmware/web/`.
 
 mod form;
+mod pick;
 mod settings;
 mod update;
 

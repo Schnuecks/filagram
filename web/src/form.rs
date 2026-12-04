@@ -55,10 +55,7 @@ pub fn start() {
     on_click("f_fromtag", from_tag);
     on_click("f_link", || spawn_local(link(false)));
     on_input("f_spool", || SPOOL_TYPED.set(true));
-    on_change("f_spoolsel", || {
-        set_value("f_spool", &value("f_spoolsel"));
-        SPOOL_TYPED.set(true);
-    });
+    crate::pick::start(|_| SPOOL_TYPED.set(true));
     on_click("f_weigh", weigh);
     on_click("f_usesuggest", use_suggestion);
     on_click("f_fromscale", from_scale);
@@ -181,12 +178,10 @@ fn opened() {
 /// Loads the spools from Spoolman into the choice; the number field stays if that fails.
 async fn load_list() {
     LIST_LOADING.set(true);
-    let select = el("f_spoolsel");
-    if select.child_element_count() == 0 {
-        select.set_inner_html(r#"<option value="">Liste wird geladen …</option>"#);
-        select.set_hidden(false);
-        el("f_spool").set_hidden(true);
+    if el("f_pick").hidden() && el("f_spool").hidden() {
+        el("f_spool").set_hidden(false);
     }
+    el("f_picktext").set_text_content(Some("Liste wird geladen …"));
     let mut list = JsValue::NULL;
     if post_json("/api/spoolman/list", "").await.is_ok() {
         // The station fetches it a page at a time over the network; that takes a few seconds
@@ -205,35 +200,30 @@ async fn load_list() {
     LIST_LOADING.set(false);
     let spools: Vec<JsValue> = get(&list, "spools").dyn_into::<Array>().map(|a| a.iter().collect()).unwrap_or_default();
     if text(&list, "state").as_deref() != Some("ready") || spools.is_empty() {
-        select.set_hidden(true);
-        select.set_inner_html("");
+        el("f_pick").set_hidden(true);
         el("f_spool").set_hidden(false);
         set_text("f_spoollabel", "Spule Nr.");
         return;
     }
-    let mut entries: Vec<(String, f64, String)> = spools
+    // By spool number, as Spoolman counts them
+    let mut items: Vec<(f64, crate::pick::Item)> = spools
         .iter()
         .filter_map(|s| {
             let id = num(s, "id")?;
             let name = [text(s, "vendor"), text(s, "name")].into_iter().flatten().collect::<Vec<_>>().join(" ");
             let mut label = format!("#{id}");
-            for part in [Some(name.clone()), text(s, "material")].into_iter().flatten().filter(|p| !p.is_empty()) {
+            for part in [Some(name), text(s, "material")].into_iter().flatten().filter(|p| !p.is_empty()) {
                 label += &format!(" · {part}");
             }
             if let Some(r) = num(s, "remaining_g") {
                 label += &format!(" · {} g", grams(Some(r)));
             }
-            Some((name.to_lowercase(), id, label))
+            Some((id, crate::pick::Item { id: format!("{id}"), label, color: text(s, "color") }))
         })
         .collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    let mut options = String::from(r#"<option value="">Spule wählen …</option>"#);
-    for (_, id, label) in &entries {
-        options += &format!(r#"<option value="{id}">{}</option>"#, esc(label));
-    }
-    select.set_inner_html(&options);
-    set_value("f_spoolsel", &value("f_spool"));
-    select.set_hidden(false);
+    items.sort_by(|a, b| a.0.total_cmp(&b.0));
+    crate::pick::set_items(items.into_iter().map(|(_, item)| item).collect());
+    el("f_pick").set_hidden(false);
     el("f_spool").set_hidden(true);
     set_text("f_spoollabel", "Spule");
 }
@@ -470,7 +460,7 @@ fn spool_row(sm: &JsValue, tag: Option<&str>) {
     }
     if !SPOOL_TYPED.get() {
         set_value("f_spool", &linked.map(|id| format!("{id}")).unwrap_or_default());
-        set_value("f_spoolsel", &value("f_spool"));
+        crate::pick::show(&value("f_spool"));
     }
     let typed = spool_number();
     let same = typed.is_some() && typed == linked;
