@@ -346,11 +346,13 @@ fn form_object(for_template: bool) -> Object {
     data
 }
 
-/// The row "Spule Nr.": shown with Spoolman set up; holds the spool the tag is linked to
-/// until a number is typed in.
+/// The row "Spule Nr.": shown with Spoolman set up, in place of the templates; holds the
+/// spool the tag is linked to until a number is typed in.
 fn spool_row(sm: &JsValue, tag: Option<&str>) {
     let configured = get(sm, "configured").as_bool() == Some(true);
     el("f_sm").set_hidden(!configured);
+    // With Spoolman the spool number brings the data; templates are for standalone use
+    el("f_tplbox").set_hidden(configured);
     if !configured {
         return;
     }

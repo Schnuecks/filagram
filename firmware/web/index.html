@@ -281,7 +281,7 @@ details.card[open] > summary::after { transform: rotate(90deg); }
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
-.section:first-child, .group[hidden] + .section { margin-top: 0; padding-top: 0; border-top: 0; }
+.section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .form {
   display: grid;
   grid-template-columns: 38% 1fr;
@@ -411,12 +411,14 @@ code {
         <div class="hint wide" id="f_spoolhint"></div>
       </div>
 
-      <div class="section">Vorlage</div>
-      <label for="f_tpl">Gespeichert</label>
-      <div class="with">
-        <select id="f_tpl"><option value="">Vorlage wählen …</option></select>
-        <button id="f_tplsave" type="button">Merken</button>
-        <button id="f_tpldel" class="danger" type="button" title="Vorlage löschen" hidden>✕</button>
+      <div class="group" id="f_tplbox">
+        <div class="section">Vorlage</div>
+        <label for="f_tpl">Gespeichert</label>
+        <div class="with">
+          <select id="f_tpl"><option value="">Vorlage wählen …</option></select>
+          <button id="f_tplsave" type="button">Merken</button>
+          <button id="f_tpldel" class="danger" type="button" title="Vorlage löschen" hidden>✕</button>
+        </div>
       </div>
 
       <div class="section">Material</div>
