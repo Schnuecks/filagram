@@ -95,6 +95,9 @@ jobs:
       RUSTUP_HOME: /home/esp/.rustup
       CARGO_HOME: /home/esp/.cargo
       CARGO_TARGET_DIR: /cargo-target
+      # The commit the version names: for a pull request the branch, not the merge commit
+      # that is built and exists nowhere else
+      SPOOL_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
     defaults:
       run:
         working-directory: firmware
@@ -134,7 +137,7 @@ jobs:
           cp install/index.html installer/
           install/split.sh filagram-esp32s3.bin installer
           # The version the firmware reports over Improv, as build.rs makes it
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' firmware/Cargo.toml | head -n 1)+$(git rev-parse --short=7 HEAD)"
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' firmware/Cargo.toml | head -n 1)+$(printf %s "$SPOOL_COMMIT" | cut -c1-7)"
           sed "s/\"version\": \"[^\"]*\"/\"version\": \"$version\"/" install/manifest.json > installer/manifest.json
           grep '"version"' installer/manifest.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

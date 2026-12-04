@@ -35,8 +35,12 @@ const HOSTNAME: &str = "filagram";
 const HTTP_PORT: u16 = 80;
 const RECONNECT_MS: u64 = 5000;
 /// Sockets listening at once; with a single one, a request arriving while it closes the last
-/// connection waits a full second for the client to retry.
-const HTTP_SOCKETS: usize = 3;
+/// connection waits a full second for the client to retry. A browser loads the page, its
+/// script and the WebAssembly at once and polls the status meanwhile.
+const HTTP_SOCKETS: usize = 4;
+/// Send buffer per socket. TCP keeps only this much in flight before the client acknowledges
+/// it; 2 KiB (about one segment) held the WebAssembly to some 8 KB/s over Wi-Fi.
+const HTTP_TX: usize = 8 * 1024;
 /// Request head and body; browser headers plus the tag form fit comfortably.
 const REQUEST_MAX: usize = 4096;
 /// ETag for the embedded web assets; changes on every commit/build.
@@ -216,8 +220,9 @@ async fn address_task(stack: Stack<'static>) {
 
 #[embassy_executor::task(pool_size = HTTP_SOCKETS)]
 async fn http_task(stack: Stack<'static>) {
+    // In the task's static future, not on the heap, which TLS and the spool list need
     let mut rx = [0u8; 1024];
-    let mut tx = [0u8; 2048];
+    let mut tx = [0u8; HTTP_TX];
     loop {
         let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
         socket.set_timeout(Some(Duration::from_secs(5)));
