@@ -14,6 +14,8 @@ use crate::{el, fetch_json, get, num, post_json, set_text, text};
 thread_local! {
     /// The address field was edited and not saved yet, so the status leaves it alone.
     static DIRTY: Cell<bool> = const { Cell::new(false) };
+    /// The Spoolman block was opened or closed to match the first status.
+    static FOLDED: Cell<bool> = const { Cell::new(false) };
     /// Sequence number of the last calibration result before our request.
     static CAL_FROM: Cell<Option<f64>> = const { Cell::new(None) };
 }
@@ -38,6 +40,11 @@ pub fn tick(s: &JsValue) {
     set_text("s_version", &text(s, "version").unwrap_or_else(|| "–".into()));
     if !DIRTY.get() {
         set_value("s_spoolman", &text(&settings, "spoolman").unwrap_or_default());
+    }
+    // Open only for a station that uses Spoolman; after that it is the user's to fold
+    if !FOLDED.replace(true) {
+        let used = text(&settings, "spoolman").is_some_and(|a| !a.is_empty());
+        el("s_smbox").unchecked_into::<web_sys::HtmlDetailsElement>().set_open(used);
     }
     if let Some(cpg) = num(&settings, "counts_per_gram") {
         let calibrated = get(&settings, "calibrated").as_bool() == Some(true);

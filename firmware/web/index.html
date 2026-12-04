@@ -317,6 +317,12 @@ details.card[open] > summary::after { transform: rotate(90deg); }
 .form .with button { flex: none; }
 .form .wide { grid-column: 1 / -1; }
 .form .group { display: contents; }
+.fold > summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; }
+.fold > summary.section { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after { content: "▸"; transition: transform .15s; }
+.fold[open] > summary::after { transform: rotate(90deg); }
+.fold > .form { margin-top: 12px; }
 .form .group[hidden] { display: none; }
 .kv { font-size: 14px; font-weight: 500; }
 code {
@@ -453,11 +459,16 @@ code {
       <label>Firmware</label><div><code id="s_version">–</code></div>
       <div class="hint wide">Erreichbar unter <code>http://filagram.local/</code>. WLAN wird bei Bedarf über USB (Installationsseite) geändert.</div>
 
-      <div class="section">Spoolman</div>
-      <label for="s_spoolman">Adresse</label>
-      <div class="with"><input id="s_spoolman" autocomplete="off" placeholder="https://spoolman.example.com"><button id="s_save" type="button">Speichern</button></div>
-      <div class="hint wide">HTTP oder HTTPS (TLS 1.3), IP oder Hostname (auch mit Pfad). Leer lassen zum Deaktivieren.</div>
-      <div class="note wide" id="s_note"></div>
+      <details class="fold wide" id="s_smbox">
+        <summary class="section">Spoolman (optional)</summary>
+        <div class="form">
+          <div class="hint wide">Nur wenn du <a href="https://github.com/Donkie/Spoolman" target="_blank" rel="noopener">Spoolman</a> nutzt. Ohne Adresse arbeitet die Station allein, alle Daten stehen auf dem Tag.</div>
+          <label for="s_spoolman">Adresse</label>
+          <div class="with"><input id="s_spoolman" autocomplete="off" placeholder="https://spoolman.example.com"><button id="s_save" type="button">Speichern</button></div>
+          <div class="hint wide">HTTP oder HTTPS (TLS 1.3), IP oder Hostname (auch mit Pfad). Leer lassen zum Abschalten.</div>
+          <div class="note wide" id="s_note"></div>
+        </div>
+      </details>
 
       <div class="section">Waagen-Kalibrierung</div>
       <label>Faktor</label>
