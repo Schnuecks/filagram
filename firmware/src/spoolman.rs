@@ -219,7 +219,10 @@ pub async fn task(stack: Stack<'static>) {
                 None => Err(("no_tag", None)),
                 Some(_) if !online(stack).await => Err(("offline", None)),
                 Some(uid) => match ask.spool {
-                    None => fetch_spool(stack, &server, uid).await.map(|(id, data)| ("filled", id, data)).map_err(|e| (e, None)),
+                    None => fetch_spool(stack, &server, uid)
+                        .await
+                        .map(|(id, data)| ("filled", id, data))
+                        .map_err(|e| (e, None)),
                     Some(id) => link_and_fetch(stack, &server, uid, id, ask.take_over).await,
                 },
             };
