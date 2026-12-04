@@ -28,6 +28,10 @@ thread_local! {
     static FILL_FROM: Cell<Option<f64>> = const { Cell::new(None) };
     /// The colour field holds a chosen colour, not the browser's black default.
     static COLOR_SET: Cell<bool> = const { Cell::new(false) };
+    /// The spool number was typed in, so the status does not overwrite it.
+    static SPOOL_TYPED: Cell<bool> = const { Cell::new(false) };
+    /// The tag the spool number was filled in for.
+    static SPOOL_TAG: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Empty spool weight the table suggests for the form.
     static SUGGESTION: Cell<Option<f64>> = const { Cell::new(None) };
 }
@@ -47,7 +51,8 @@ pub fn start() {
     on_click("f_tpldel", delete_template);
     on_change("f_tpl", apply_selected_template);
     on_click("f_fromtag", from_tag);
-    on_click("f_fromspoolman", || spawn_local(fill()));
+    on_click("f_link", || spawn_local(link(false)));
+    on_input("f_spool", || SPOOL_TYPED.set(true));
     on_click("f_weigh", weigh);
     on_click("f_usesuggest", use_suggestion);
     on_click("f_fromscale", from_scale);
@@ -69,10 +74,7 @@ pub fn tick(s: &JsValue, other_busy: bool) {
     STATUS.with(|st| *st.borrow_mut() = s.clone());
     let tag = text(s, "tag_uid");
     let sm = get(s, "spoolman");
-    let linked = get(&sm, "configured").as_bool() == Some(true)
-        && tag.is_some()
-        && text(&sm, "lookup").as_deref() == Some("linked");
-    el("f_fromspoolman").set_hidden(!linked);
+    spool_row(&sm, tag.as_deref());
     button("f_fromtag").set_disabled(!get(s, "spool").is_object());
 
     let last = get(s, "last_program");
@@ -94,18 +96,32 @@ pub fn tick(s: &JsValue, other_busy: bool) {
     {
         FILL_FROM.set(None);
         let result = text(&fill, "result");
-        if result.as_deref() == Some("filled") {
-            apply(&get(&fill, "data"));
-            let id = num(&fill, "spool_id").map(|id| format!(" (Spule #{id})")).unwrap_or_default();
-            set_text("formnote", &format!("Aus Spoolman übernommen{id}. Prüfen und auf den Tag schreiben."));
-        } else {
-            set_text("formnote", &fill_note(result.as_deref()));
+        let id = num(&fill, "spool_id");
+        match result.as_deref() {
+            Some(r @ ("filled" | "linked")) => {
+                apply(&get(&fill, "data"));
+                SPOOL_TYPED.set(false);
+                let id = id.map(|id| format!(" Spule #{id}")).unwrap_or_default();
+                let what = if r == "linked" { "Tag verknüpft mit" } else { "Übernommen aus" };
+                set_text("formnote", &format!("{what}{id}. Werte prüfen und auf den Tag schreiben."));
+            }
+            Some("conflict") => {
+                let holder = id.map(|id| format!("Spule #{id}")).unwrap_or_else(|| "einem Filament".into());
+                let question =
+                    format!("Dieser Tag gehört in Spoolman zu {holder}. Zu Spule #{} umhängen?", value("f_spool"));
+                if web_sys::window().unwrap().confirm_with_message(&question).unwrap_or(false) {
+                    spawn_local(link(true));
+                } else {
+                    set_text("formnote", &format!("Nichts geändert, der Tag bleibt bei {holder}."));
+                }
+            }
+            _ => set_text("formnote", &fill_note(result.as_deref())),
         }
     }
 
     let spool = get(s, "spool");
     let write_protected = spool.is_object() && get(&spool, "write_protected").as_bool() == Some(true);
-    button("f_fromspoolman").set_disabled(busy() || other_busy);
+    button("f_link").set_disabled(busy() || other_busy || tag.is_none());
     button("f_write").set_disabled(busy() || other_busy || tag.is_none() || write_protected);
     if tag.is_none() && !busy() {
         set_text("f_tagnote", "Zum Schreiben eine Spule mit Tag auflegen.");
@@ -330,11 +346,66 @@ fn form_object(for_template: bool) -> Object {
     data
 }
 
-async fn fill() {
+/// The row "Spule Nr.": shown with Spoolman set up; holds the spool the tag is linked to
+/// until a number is typed in.
+fn spool_row(sm: &JsValue, tag: Option<&str>) {
+    let configured = get(sm, "configured").as_bool() == Some(true);
+    el("f_sm").set_hidden(!configured);
+    if !configured {
+        return;
+    }
+    let linked = match text(sm, "lookup").as_deref() {
+        Some("linked") => num(sm, "spool_id"),
+        _ => None,
+    };
+    let tag = tag.map(String::from);
+    if SPOOL_TAG.with_borrow(|t| *t != tag) {
+        SPOOL_TAG.set(tag.clone());
+        SPOOL_TYPED.set(false);
+    }
+    if !SPOOL_TYPED.get() {
+        set_value("f_spool", &linked.map(|id| format!("{id}")).unwrap_or_default());
+    }
+    let typed = spool_number();
+    let same = typed.is_some() && typed == linked;
+    set_text("f_link", if same { "Übernehmen" } else { "Verknüpfen" });
+    let hint = match (tag, text(sm, "lookup").as_deref(), linked) {
+        (None, _, _) => "Spule mit Tag auflegen, dann die Nummer der Spule aus Spoolman eingeben.".into(),
+        (Some(_), _, Some(id)) if same => {
+            format!("Tag gehört zu Spule #{id}. „Übernehmen“ füllt das Formular mit ihren Werten.")
+        }
+        (Some(_), _, Some(id)) => {
+            format!("Tag gehört zu Spule #{id}. „Verknüpfen“ hängt ihn an die eingegebene Spule.")
+        }
+        (Some(_), Some("unlinked"), None) => {
+            "Tag noch keiner Spule zugeordnet. Nummer der Spule eingeben und „Verknüpfen“.".into()
+        }
+        (Some(_), Some("pending"), None) => "Spoolman wird gefragt …".into(),
+        (Some(_), _, None) => "Spoolman nicht erreichbar. Eine Nummer lässt sich trotzdem versuchen.".into(),
+    };
+    set_text("f_spoolhint", &hint);
+}
+
+/// The spool number typed in, if it is one.
+fn spool_number() -> Option<f64> {
+    value("f_spool").trim().parse::<f64>().ok().filter(|n| n.fract() == 0.0 && *n >= 1.0)
+}
+
+/// Fetches the spool for the form; a typed-in spool gets the tag on the scale first.
+/// `take_over` moves a tag that another spool or a filament holds.
+async fn link(take_over: bool) {
+    let body = match spool_number() {
+        Some(n) => format!(r#"{{"spool":{n},"move":{take_over}}}"#),
+        None if value("f_spool").trim().is_empty() => String::new(),
+        None => {
+            set_text("formnote", "Bitte eine Spulennummer eingeben, z. B. 44.");
+            return;
+        }
+    };
     let from = status(|s| num(&get(s, "spoolman_fill"), "seq")).unwrap_or(0.0);
     FILL_FROM.set(Some(from));
-    set_text("formnote", "Wird aus Spoolman geholt …");
-    if post_json("/api/spoolman/fill", "").await.is_err() {
+    set_text("formnote", "Spoolman wird gefragt …");
+    if post_json("/api/spoolman/fill", &body).await.is_err() {
         set_text("formnote", "Keine Verbindung zur Station.");
         FILL_FROM.set(None);
     }
@@ -465,7 +536,9 @@ pub fn program_note(result: Option<&str>, remaining: Option<f64>) -> String {
 pub fn fill_note(result: Option<&str>) -> String {
     match result {
         Some("no_tag") => "Kein Tag auf der Waage.".into(),
-        Some("not_linked") => "Tag mit keiner Spule in Spoolman verknüpft.".into(),
+        Some("not_linked") => "Tag mit keiner Spule verknüpft. Nummer der Spule eingeben und „Verknüpfen“.".into(),
+        Some("no_spool") => "Diese Spule gibt es in Spoolman nicht.".into(),
+        Some("not_configured") => "Keine Spoolman-Adresse eingestellt.".into(),
         Some("offline") => "Station ohne Netz.".into(),
         Some("unreachable") => "Spoolman nicht erreichbar.".into(),
         Some("http_error") => "Spoolman hat die Spule nicht geliefert.".into(),

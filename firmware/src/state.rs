@@ -101,7 +101,8 @@ pub struct ProgramRequest {
 #[derive(Clone)]
 pub struct FillResult {
     pub seq: u32,
-    /// `filled`, `pending`, or why there is nothing.
+    /// `filled`, `linked` (the tag was linked to the spool just now), `pending`, or why there
+    /// is nothing; `conflict` when another spool (`spool_id`) or a filament holds the tag.
     pub result: &'static str,
     pub spool_id: Option<u32>,
     pub data: Option<TagData>,
@@ -253,19 +254,29 @@ pub fn take_calibrate_request() -> Option<(u32, f32)> {
 
 static FILL_SEQ: AtomicU32 = AtomicU32::new(0);
 /// Set by the web server, taken by the Spoolman task.
-static FILL_ASKED: Mutex<RefCell<Option<u32>>> = Mutex::new(RefCell::new(None));
+static FILL_ASKED: Mutex<RefCell<Option<FillAsk>>> = Mutex::new(RefCell::new(None));
 
-/// Asks the Spoolman task for the spool of the tag on the scale.
-pub fn request_fill() {
+/// What the web page asks Spoolman for.
+#[derive(Clone, Copy)]
+pub struct FillAsk {
+    pub seq: u32,
+    /// Link the tag on the scale to this spool first; `None` takes the spool it is linked to.
+    pub spool: Option<u32>,
+    /// Take the tag off the spool or filament that holds it, if that is not `spool`.
+    pub take_over: bool,
+}
+
+/// Asks the Spoolman task for the spool of the tag on the scale, linking it first to `spool`.
+pub fn request_fill(spool: Option<u32>, take_over: bool) {
     let seq = FILL_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     critical_section::with(|cs| {
-        *FILL_ASKED.borrow_ref_mut(cs) = Some(seq);
+        *FILL_ASKED.borrow_ref_mut(cs) = Some(FillAsk { seq, spool, take_over });
         STATUS.borrow_ref_mut(cs).spoolman_fill =
             Some(FillResult { seq, result: "pending", spool_id: None, data: None });
     });
 }
 
-pub fn take_fill_ask() -> Option<u32> {
+pub fn take_fill_ask() -> Option<FillAsk> {
     critical_section::with(|cs| FILL_ASKED.borrow_ref_mut(cs).take())
 }
 

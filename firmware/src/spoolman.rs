@@ -7,9 +7,10 @@
 //! linked. A write from the web page sends the gross weight to
 //! `PUT /api/v1/spool/{id}/measure`; Spoolman takes its own empty spool weight off.
 //!
-//! "Aus Spoolman übernehmen" on the web page fetches the spool the tag is linked to
-//! from `GET /api/v1/spool/{id}` (via `?tag=`) and turns it into OpenPrintTag fields, which
-//! the scale loop writes to the tag as a whole.
+//! The form on the web page fetches the spool the tag is linked to (`GET /api/v1/spool?tag=`)
+//! or, given a spool number, links the tag to that spool first
+//! (`POST /api/v1/spool/{id}/tag`) and fetches it (`GET /api/v1/spool/{id}`). The spool turns
+//! into OpenPrintTag fields, which the scale loop writes to the tag as a whole.
 //!
 //! The address comes from the settings (`settings.rs`), either an IPv4 address or a hostname
 //! (resolved via DNS), with optional `http://` or `https://`, port, and reverse-proxy base
@@ -168,9 +169,10 @@ pub async fn task(stack: Stack<'static>) {
         }
         let Some(server) = server else {
             let _ = (state::take_scan_request(), state::take_measure_request());
-            if let Some(seq) = state::take_fill_ask() {
+            if let Some(ask) = state::take_fill_ask() {
                 state::update(|s| {
-                    s.spoolman_fill = Some(FillResult { seq, result: "not_configured", spool_id: None, data: None })
+                    s.spoolman_fill =
+                        Some(FillResult { seq: ask.seq, result: "not_configured", spool_id: None, data: None })
                 });
             }
             continue;
@@ -211,21 +213,27 @@ pub async fn task(stack: Stack<'static>) {
                 s.spoolman.last_measure = Some(WriteResult { seq: measure.seq, result, remaining });
             });
         }
-        if let Some(seq) = state::take_fill_ask() {
+        if let Some(ask) = state::take_fill_ask() {
             let tag = state::snapshot().spoolman.tag;
             let fill = match tag {
-                None => Err("no_tag"),
-                Some(_) if !online(stack).await => Err("offline"),
-                Some(uid) => fetch_spool(stack, &server, uid).await,
+                None => Err(("no_tag", None)),
+                Some(_) if !online(stack).await => Err(("offline", None)),
+                Some(uid) => match ask.spool {
+                    None => fetch_spool(stack, &server, uid)
+                        .await
+                        .map(|(id, data)| ("filled", id, data))
+                        .map_err(|e| (e, None)),
+                    Some(id) => link_and_fetch(stack, &server, uid, id, ask.take_over).await,
+                },
             };
             let fill = match fill {
-                Ok((id, data)) => {
-                    line!("SPOOLMAN: spool #{} fetched for the form", id);
-                    FillResult { seq, result: "filled", spool_id: Some(id), data: Some(data) }
+                Ok((result, id, data)) => {
+                    line!("SPOOLMAN: spool #{} fetched for the form ({})", id, result);
+                    FillResult { seq: ask.seq, result, spool_id: Some(id), data: Some(data) }
                 }
-                Err(result) => {
+                Err((result, holder)) => {
                     line!("SPOOLMAN: no spool for the form: {}", result);
-                    FillResult { seq, result, spool_id: None, data: None }
+                    FillResult { seq: ask.seq, result, spool_id: holder, data: None }
                 }
             };
             state::update(|s| s.spoolman_fill = Some(fill));
@@ -301,6 +309,92 @@ async fn fetch_spool(stack: Stack<'static>, server: &Target, uid: [u8; 8]) -> Re
     });
     let spool = json::text(&answer[..len]).trim_start().strip_prefix('[').ok_or("no_spool_data")?;
     Ok((spool_id, spool_data(spool).ok_or("no_spool_data")?))
+}
+
+/// Links the tag to spool `spool_id` and fetches that spool for the form. A tag that another
+/// spool or a filament holds is moved only with `take_over`; otherwise the error is
+/// `conflict` with the spool that holds it (`None` for a filament).
+async fn link_and_fetch(
+    stack: Stack<'static>,
+    server: &Target,
+    uid: [u8; 8],
+    spool_id: u32,
+    take_over: bool,
+) -> Result<(&'static str, u32, TagData), (&'static str, Option<u32>)> {
+    let mut path = String::new();
+    let _ = write!(path, "/api/v1/spool/{}/tag", spool_id);
+    let mut body = String::new();
+    let _ = write!(body, r#"{{"uid":"{}","format":"openprinttag"}}"#, Hex(&uid));
+    let mut answer = vec![0u8; ANSWER_MAX];
+    let mut moved = false;
+    loop {
+        match request(stack, server, "POST", &path, &body, &mut answer).await {
+            Ok((200..=299, _)) => break,
+            Ok((404, _)) => return Err(("no_spool", None)),
+            Ok((409, len)) if !moved => {
+                // `TagConflictMessage`; a proxy or an older version may wrap it in `detail`
+                let answer_text = json::text(&answer[..len]);
+                let holder = json::member(answer_text, "detail").filter(|d| d.starts_with('{')).unwrap_or(answer_text);
+                let held_by_spool = json::number(holder, "spool_id").map(|id| id as u32);
+                let held_by_filament = json::number(holder, "filament_id").map(|id| id as u32);
+                if !take_over {
+                    return Err(("conflict", held_by_spool));
+                }
+                let mut unlink = String::new();
+                let _ = match (held_by_spool, held_by_filament) {
+                    (Some(id), _) => write!(unlink, "/api/v1/spool/{}/tag/{}", id, Hex(&uid)),
+                    (None, Some(id)) => write!(unlink, "/api/v1/filament/{}/tag/{}", id, Hex(&uid)),
+                    (None, None) => return Err(("http_error", None)),
+                };
+                match request(stack, server, "DELETE", &unlink, "", &mut answer).await {
+                    Ok((200..=299 | 404, _)) => {
+                        line!("SPOOLMAN: tag {} taken off {}", Hex(&uid), unlink);
+                        moved = true;
+                    }
+                    Ok((status, _)) => {
+                        line!("SPOOLMAN: unlinking tag {} answered {}", Hex(&uid), status);
+                        return Err(("http_error", None));
+                    }
+                    Err(e) => {
+                        line!("SPOOLMAN: unlinking tag {} failed: {}", Hex(&uid), e);
+                        return Err(("unreachable", None));
+                    }
+                }
+            }
+            Ok((status, _)) => {
+                line!("SPOOLMAN: linking tag {} to spool #{} answered {}", Hex(&uid), spool_id, status);
+                return Err(("http_error", None));
+            }
+            Err(e) => {
+                line!("SPOOLMAN: linking tag {} failed: {}", Hex(&uid), e);
+                return Err(("unreachable", None));
+            }
+        }
+    }
+    drop(answer);
+    line!("SPOOLMAN: tag {} linked to spool #{}", Hex(&uid), spool_id);
+    state::update(|s| {
+        if s.spoolman.tag == Some(uid) {
+            s.spoolman.lookup = Lookup::Linked(spool_id);
+        }
+    });
+
+    let mut path = String::new();
+    let _ = write!(path, "/api/v1/spool/{}", spool_id);
+    let mut answer = vec![0u8; SPOOL_ANSWER_MAX];
+    let len = match request(stack, server, "GET", &path, "", &mut answer).await {
+        Ok((200..=299, len)) => len,
+        Ok((status, _)) => {
+            line!("SPOOLMAN: spool #{} answered {}", spool_id, status);
+            return Err(("http_error", None));
+        }
+        Err(e) => {
+            line!("SPOOLMAN: spool #{} failed: {}", spool_id, e);
+            return Err(("unreachable", None));
+        }
+    };
+    let data = spool_data(json::text(&answer[..len])).ok_or(("no_spool_data", None))?;
+    Ok(("linked", spool_id, data))
 }
 
 /// The spool a tag is linked to, from `GET /api/v1/spool?tag=`: its id and the length of

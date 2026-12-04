@@ -273,7 +273,9 @@ async fn write() {
 fn lookup_text(lookup: Option<&str>, spool_id: Option<f64>, spoolman_url: Option<&str>) -> String {
     match (lookup, spool_id) {
         (Some("linked"), Some(id)) => spoolman_link(spoolman_url, id),
-        (Some("unlinked"), _) => "Tag nicht verknüpft; in Spoolman beim Leser „Filagram“ zuordnen".into(),
+        (Some("unlinked"), _) => {
+            "Tag keiner Spule zugeordnet; unter „Tag beschreiben“ die Spulennummer eingeben".into()
+        }
         (Some("pending"), _) => "wird abgefragt …".into(),
         (Some("failed"), _) => "nicht erreichbar".into(),
         _ => "–".into(),
