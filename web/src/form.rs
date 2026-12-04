@@ -99,11 +99,37 @@ pub fn tick(s: &JsValue, other_busy: bool) {
         let id = num(&fill, "spool_id");
         match result.as_deref() {
             Some(r @ ("filled" | "linked")) => {
-                apply(&get(&fill, "data"));
+                let data = get(&fill, "data");
+                apply(&data);
                 SPOOL_TYPED.set(false);
+                // What is left comes from the scale, not from what Spoolman counted, so the
+                // form shows the same number as the net weight at the top
+                let counted = number("f_rest");
+                let weighed = match (num(s, "weight_g"), num(s, "spread_g"), num(&data, "empty_g")) {
+                    (Some(w), Some(spread), Some(empty)) if spread <= 2.0 && w > empty => {
+                        Some((w - empty).min(num(&data, "full_g").unwrap_or(f64::MAX)))
+                    }
+                    _ => None,
+                };
+                if let Some(rest) = weighed {
+                    set_number("f_rest", Some(rest));
+                }
                 let id = id.map(|id| format!(" Spule #{id}")).unwrap_or_default();
                 let what = if r == "linked" { "Tag verknüpft mit" } else { "Übernommen aus" };
-                set_text("formnote", &format!("{what}{id}. Werte prüfen und auf den Tag schreiben."));
+                let rest = match (weighed, counted) {
+                    (Some(w), Some(c)) if (w - c).abs() >= 1.0 => format!(
+                        " Filament übrig von der Waage: {} g (Spoolman zählt {} g).",
+                        grams(Some(w)),
+                        grams(Some(c))
+                    ),
+                    (Some(w), _) => format!(" Filament übrig von der Waage: {} g.", grams(Some(w))),
+                    (None, Some(c)) => format!(
+                        " Filament übrig laut Spoolman: {} g (keine ruhige Spule auf der Waage).",
+                        grams(Some(c))
+                    ),
+                    (None, None) => String::new(),
+                };
+                set_text("formnote", &format!("{what}{id}.{rest} Werte prüfen und auf den Tag schreiben."));
             }
             Some("conflict") => {
                 let holder = id.map(|id| format!("Spule #{id}")).unwrap_or_else(|| "einem Filament".into());
@@ -441,7 +467,14 @@ fn from_scale() {
 
 /// Looks up the empty spool for brand, type and full weight in the SpoolmanDB table.
 fn suggest() {
-    let found = number("f_full").and_then(|full| empty_spool(&value("f_brand"), &value("f_type"), full));
+    // A linked Spoolman spool brings its own empty weight; a second one from the table only confuses
+    let from_spoolman = status(|s| {
+        let sm = get(s, "spoolman");
+        text(&sm, "lookup").as_deref() == Some("linked") && num(&sm, "empty_g").is_some()
+    });
+    let found = number("f_full")
+        .filter(|_| !from_spoolman)
+        .and_then(|full| empty_spool(&value("f_brand"), &value("f_type"), full));
     SUGGESTION.set(found.map(|(common, ..)| f64::from(common)));
     el("f_usesuggest").set_hidden(found.is_none());
     set_text(
