@@ -30,6 +30,10 @@ thread_local! {
     static COLOR_SET: Cell<bool> = const { Cell::new(false) };
     /// The spool number was typed in, so the status does not overwrite it.
     static SPOOL_TYPED: Cell<bool> = const { Cell::new(false) };
+    /// The form waits for a settled weight to fill in.
+    static SETTLING: Cell<bool> = const { Cell::new(false) };
+    /// The spool list from Spoolman is being loaded.
+    static LIST_LOADING: Cell<bool> = const { Cell::new(false) };
     /// The tag the spool number was filled in for.
     static SPOOL_TAG: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Empty spool weight the table suggests for the form.
@@ -53,6 +57,7 @@ pub fn start() {
     on_click("f_fromtag", from_tag);
     on_click("f_link", || spawn_local(link(false)));
     on_input("f_spool", || SPOOL_TYPED.set(true));
+    crate::pick::start(|_| SPOOL_TYPED.set(true));
     on_click("f_weigh", weigh);
     on_click("f_usesuggest", use_suggestion);
     on_click("f_fromscale", from_scale);
@@ -66,7 +71,7 @@ pub fn start() {
 
 /// A tag write or a Spoolman request is under way.
 pub fn busy() -> bool {
-    PROGRAM_FROM.get().is_some() || FILL_FROM.get().is_some()
+    PROGRAM_FROM.get().is_some() || FILL_FROM.get().is_some() || SETTLING.get()
 }
 
 /// Brings the form up to date with a new status.
@@ -102,34 +107,45 @@ pub fn tick(s: &JsValue, other_busy: bool) {
                 let data = get(&fill, "data");
                 apply(&data);
                 SPOOL_TYPED.set(false);
-                // What is left comes from the scale, not from what Spoolman counted, so the
-                // form shows the same number as the net weight at the top
-                let counted = number("f_rest");
-                let weighed = match (num(s, "weight_g"), num(s, "spread_g"), num(&data, "empty_g")) {
-                    (Some(w), Some(spread), Some(empty)) if spread <= 2.0 && w > empty => {
-                        Some((w - empty).min(num(&data, "full_g").unwrap_or(f64::MAX)))
-                    }
-                    _ => None,
-                };
-                if let Some(rest) = weighed {
-                    set_number("f_rest", Some(rest));
-                }
                 let id = id.map(|id| format!(" Spule #{id}")).unwrap_or_default();
                 let what = if r == "linked" { "Tag verknüpft mit" } else { "Übernommen aus" };
-                let rest = match (weighed, counted) {
-                    (Some(w), Some(c)) if (w - c).abs() >= 1.0 => format!(
-                        " Filament übrig von der Waage: {} g (Spoolman zählt {} g).",
-                        grams(Some(w)),
-                        grams(Some(c))
-                    ),
-                    (Some(w), _) => format!(" Filament übrig von der Waage: {} g.", grams(Some(w))),
-                    (None, Some(c)) => format!(
-                        " Filament übrig laut Spoolman: {} g (keine ruhige Spule auf der Waage).",
-                        grams(Some(c))
-                    ),
-                    (None, None) => String::new(),
-                };
-                set_text("formnote", &format!("{what}{id}.{rest} Werte prüfen und auf den Tag schreiben."));
+                // What is left comes from the scale once it settled, not from what Spoolman
+                // counted, so the form shows the same number as the net weight at the top
+                let counted = number("f_rest");
+                let head = format!("{what}{id}.");
+                match num(&data, "empty_g") {
+                    Some(empty) if s.is_object() && num(s, "weight_g").is_some_and(|w| w > empty) => {
+                        let full = num(&data, "full_g");
+                        spawn_local(async move {
+                            if let Some(now) = settled_weight().await {
+                                let w = num(&now, "weight_g").unwrap_or(empty);
+                                let rest = (w - empty).max(0.0).min(full.unwrap_or(f64::MAX));
+                                set_number("f_rest", Some(rest));
+                                let counted = match counted {
+                                    Some(c) if (rest - c).abs() >= 1.0 => {
+                                        format!(" (Spoolman zählt {} g)", grams(Some(c)))
+                                    }
+                                    _ => String::new(),
+                                };
+                                set_text(
+                                    "formnote",
+                                    &format!(
+                                        "{head} Filament übrig von der Waage: {} g{counted}. Werte prüfen und auf den Tag schreiben.",
+                                        grams(Some(rest))
+                                    ),
+                                );
+                            } else {
+                                set_text(
+                                    "formnote",
+                                    &format!(
+                                        "{head} Die Waage wurde nicht ruhig, „Filament übrig“ ist Spoolmans Zählung. Später „Von der Waage“."
+                                    ),
+                                );
+                            }
+                        });
+                    }
+                    _ => set_text("formnote", &format!("{head} Werte prüfen und auf den Tag schreiben.")),
+                }
             }
             Some("conflict") => {
                 let holder = id.map(|id| format!("Spule #{id}")).unwrap_or_else(|| "einem Filament".into());
@@ -166,6 +182,63 @@ fn opened() {
     if value("f_brand").is_empty() && value("f_name").is_empty() {
         from_tag();
     }
+    let configured = status(|s| get(&get(s, "spoolman"), "configured").as_bool() == Some(true));
+    if configured && !LIST_LOADING.get() {
+        spawn_local(load_list());
+    }
+}
+
+/// Loads the spools from Spoolman into the choice; the number field stays if that fails.
+async fn load_list() {
+    LIST_LOADING.set(true);
+    if el("f_pick").hidden() && el("f_spool").hidden() {
+        el("f_spool").set_hidden(false);
+    }
+    el("f_picktext").set_text_content(Some("Liste wird geladen …"));
+    let mut list = JsValue::NULL;
+    if post_json("/api/spoolman/list", "").await.is_ok() {
+        // The station fetches it a page at a time over the network; that takes a few seconds
+        for _ in 0..90 {
+            crate::sleep(700).await;
+            match fetch_json("/api/spoolman/list", "GET").await {
+                Ok(l) if text(&l, "state").as_deref() == Some("loading") => {}
+                Ok(l) => {
+                    list = l;
+                    break;
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    LIST_LOADING.set(false);
+    let spools: Vec<JsValue> = get(&list, "spools").dyn_into::<Array>().map(|a| a.iter().collect()).unwrap_or_default();
+    if text(&list, "state").as_deref() != Some("ready") || spools.is_empty() {
+        el("f_pick").set_hidden(true);
+        el("f_spool").set_hidden(false);
+        set_text("f_spoollabel", "Spule Nr.");
+        return;
+    }
+    // By spool number, as Spoolman counts them
+    let mut items: Vec<(f64, crate::pick::Item)> = spools
+        .iter()
+        .filter_map(|s| {
+            let id = num(s, "id")?;
+            let name = [text(s, "vendor"), text(s, "name")].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let mut label = format!("#{id}");
+            for part in [Some(name), text(s, "material")].into_iter().flatten().filter(|p| !p.is_empty()) {
+                label += &format!(" · {part}");
+            }
+            if let Some(r) = num(s, "remaining_g") {
+                label += &format!(" · {} g", grams(Some(r)));
+            }
+            Some((id, crate::pick::Item { id: format!("{id}"), label, color: text(s, "color") }))
+        })
+        .collect();
+    items.sort_by(|a, b| a.0.total_cmp(&b.0));
+    crate::pick::set_items(items.into_iter().map(|(_, item)| item).collect());
+    el("f_pick").set_hidden(false);
+    el("f_spool").set_hidden(true);
+    set_text("f_spoollabel", "Spule");
 }
 
 fn from_tag() {
@@ -393,21 +466,20 @@ fn spool_row(sm: &JsValue, tag: Option<&str>) {
     }
     if !SPOOL_TYPED.get() {
         set_value("f_spool", &linked.map(|id| format!("{id}")).unwrap_or_default());
+        crate::pick::show(&value("f_spool"));
     }
     let typed = spool_number();
     let same = typed.is_some() && typed == linked;
     set_text("f_link", if same { "Übernehmen" } else { "Verknüpfen" });
     let hint = match (tag, text(sm, "lookup").as_deref(), linked) {
-        (None, _, _) => "Spule mit Tag auflegen, dann die Nummer der Spule aus Spoolman eingeben.".into(),
+        (None, _, _) => "Spule mit Tag auflegen, dann ihre Spule in Spoolman wählen.".into(),
         (Some(_), _, Some(id)) if same => {
             format!("Tag gehört zu Spule #{id}. „Übernehmen“ füllt das Formular mit ihren Werten.")
         }
         (Some(_), _, Some(id)) => {
             format!("Tag gehört zu Spule #{id}. „Verknüpfen“ hängt ihn an die eingegebene Spule.")
         }
-        (Some(_), Some("unlinked"), None) => {
-            "Tag noch keiner Spule zugeordnet. Nummer der Spule eingeben und „Verknüpfen“.".into()
-        }
+        (Some(_), Some("unlinked"), None) => "Tag noch keiner Spule zugeordnet. Spule wählen und „Verknüpfen“.".into(),
         (Some(_), Some("pending"), None) => "Spoolman wird gefragt …".into(),
         (Some(_), _, None) => "Spoolman nicht erreichbar. Eine Nummer lässt sich trotzdem versuchen.".into(),
     };
@@ -426,7 +498,7 @@ async fn link(take_over: bool) {
         Some(n) => format!(r#"{{"spool":{n},"move":{take_over}}}"#),
         None if value("f_spool").trim().is_empty() => String::new(),
         None => {
-            set_text("formnote", "Bitte eine Spulennummer eingeben, z. B. 44.");
+            set_text("formnote", "Bitte eine Spule wählen.");
             return;
         }
     };
@@ -441,28 +513,53 @@ async fn link(take_over: bool) {
 
 /// The weight on the scale as the empty spool.
 fn weigh() {
-    let (weight, spread) = status(|s| (num(s, "weight_g"), num(s, "spread_g")));
-    match weight {
-        Some(w) if spread.is_some_and(|s| s <= 2.0) && w > 0.0 => {
-            set_number("f_empty", Some(w));
-            set_text(
-                "formnote",
-                &format!("Leerspule: {} g gewogen. Jetzt die Spule mit dem Tag auflegen.", grams(Some(w))),
-            );
+    spawn_local(async {
+        let Some(now) = settled_weight().await else {
+            return;
+        };
+        match num(&now, "weight_g") {
+            Some(w) if w > 0.0 => {
+                set_number("f_empty", Some(w));
+                set_text(
+                    "formnote",
+                    &format!("Leerspule: {} g gewogen. Jetzt die Spule mit dem Tag auflegen.", grams(Some(w))),
+                );
+            }
+            Some(_) => set_text("formnote", "Die Waage ist leer, bitte die leere Spule auflegen."),
+            None => set_text("formnote", "Noch kein Gewicht gemessen."),
         }
-        Some(_) => set_text("formnote", "Gewicht nicht ruhig oder leer, bitte noch einmal."),
-        None => set_text("formnote", "Noch kein Gewicht gemessen."),
-    }
+    });
 }
 
 /// The filament on the scale as what is left: weight minus empty spool.
 fn from_scale() {
-    let weight = status(|s| num(s, "weight_g"));
-    match (weight, number("f_empty")) {
-        (Some(w), Some(empty)) => set_number("f_rest", Some((w - empty).max(0.0))),
-        (None, _) => set_text("formnote", "Noch kein Gewicht gemessen."),
-        (_, None) => set_text("formnote", "Erst das Leerspulengewicht eintragen oder wiegen."),
-    }
+    let Some(empty) = number("f_empty") else {
+        set_text("formnote", "Erst das Leerspulengewicht eintragen oder wiegen.");
+        return;
+    };
+    spawn_local(async move {
+        let Some(now) = settled_weight().await else {
+            return;
+        };
+        match num(&now, "weight_g") {
+            Some(w) => {
+                set_number("f_rest", Some((w - empty).max(0.0)));
+                set_text(
+                    "formnote",
+                    &format!("Filament übrig von der Waage: {} g.", grams(Some((w - empty).max(0.0)))),
+                );
+            }
+            None => set_text("formnote", "Noch kein Gewicht gemessen."),
+        }
+    });
+}
+
+/// The status once the weight settled, with the form locked meanwhile.
+async fn settled_weight() -> Option<JsValue> {
+    SETTLING.set(true);
+    let now = crate::wait_settled("formnote").await;
+    SETTLING.set(false);
+    now
 }
 
 /// Looks up the empty spool for brand, type and full weight in the SpoolmanDB table.
@@ -571,7 +668,7 @@ pub fn program_note(result: Option<&str>, remaining: Option<f64>) -> String {
 pub fn fill_note(result: Option<&str>) -> String {
     match result {
         Some("no_tag") => "Kein Tag auf der Waage.".into(),
-        Some("not_linked") => "Tag mit keiner Spule verknüpft. Nummer der Spule eingeben und „Verknüpfen“.".into(),
+        Some("not_linked") => "Tag mit keiner Spule verknüpft. Spule wählen und „Verknüpfen“.".into(),
         Some("no_spool") => "Diese Spule gibt es in Spoolman nicht.".into(),
         Some("not_configured") => "Keine Spoolman-Adresse eingestellt.".into(),
         Some("offline") => "Station ohne Netz.".into(),

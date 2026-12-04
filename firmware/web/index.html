@@ -285,12 +285,13 @@ details.card[open] > summary::after { transform: rotate(90deg); }
 .section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .form {
   display: grid;
-  grid-template-columns: 38% 1fr;
+  grid-template-columns: 38% minmax(0, 1fr);
   gap: 10px 12px;
   align-items: center;
 }
 @media (max-width: 460px) {
-  .form { grid-template-columns: 1fr; gap: 6px; }
+  .form { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .pickpop { left: 0; right: auto; width: calc(100vw - 68px); max-width: none; }
   .form label { margin-top: 4px; }
 }
 .form label { color: var(--muted); font-size: 13.5px; }
@@ -314,10 +315,23 @@ details.card[open] > summary::after { transform: rotate(90deg); }
 .form input[type=color] { padding: 3px 4px; cursor: pointer; }
 .form input[type=file] { padding: 7px 8px; height: auto; font-size: 13px; color: var(--muted); }
 .form input[type=file]::file-selector-button { font: 600 12px var(--display); letter-spacing: .06em; color: var(--text); background: var(--surface); border: 1px solid #4A4F56; border-radius: 4px; padding: 5px 10px; margin-right: 10px; cursor: pointer; }
-.form .with { display: flex; gap: 6px; align-items: center; }
+.form .with { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .form .with button { flex: none; }
 .form .wide { grid-column: 1 / -1; }
 .form .group { display: contents; }
+.pick { position: relative; flex: 1; min-width: 0; }
+.form .with .pickbtn { width: 100%; min-width: 0; overflow: hidden; flex: 1; display: flex; align-items: center; gap: 0; text-align: left; font: inherit; font-size: 14.5px; letter-spacing: 0; background: var(--lcd); border-color: var(--line); padding: 0 30px 0 10px; position: relative; }
+.pickbtn::after { content: "▾"; position: absolute; right: 10px; color: var(--muted); }
+#f_picktext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swatch.none { background: repeating-linear-gradient(45deg, transparent 0 3px, rgba(255,255,255,.25) 3px 4px); }
+.pickpop { position: absolute; z-index: 10; right: 0; top: 42px; width: max-content; min-width: 100%; max-width: min(620px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.5); padding: 6px; }
+.pickpop[hidden] { display: none; }
+.form .pickpop input { height: 34px; margin-bottom: 6px; }
+.pickpop ul { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; }
+.pickpop li { padding: 7px 8px; border-radius: 3px; cursor: pointer; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pickpop li:hover, .pickpop li:focus { background: var(--surface); outline: none; }
+.pickpop li[aria-selected=true] { color: var(--accent); }
+.pickpop li.empty { color: var(--muted); cursor: default; }
 .fold > summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; }
 .fold > summary.section { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 .fold > summary::-webkit-details-marker { display: none; }
@@ -408,8 +422,8 @@ code {
     <div class="form">
       <div class="group" id="f_sm" hidden>
         <div class="section">Spoolman</div>
-        <label for="f_spool">Spule Nr.</label>
-        <div class="with"><input id="f_spool" type="number" min="1" step="1" inputmode="numeric" placeholder="z. B. 44"><button id="f_link" type="button">Übernehmen</button></div>
+        <label for="f_spool" id="f_spoollabel">Spule Nr.</label>
+        <div class="with"><div class="pick" id="f_pick" hidden><button type="button" id="f_pickbtn" class="pickbtn" aria-haspopup="listbox" aria-expanded="false"><span id="f_pickdot" class="swatch none"></span><span id="f_picktext">Spule wählen …</span></button><div class="pickpop" id="f_pickpop" hidden><input id="f_pickq" placeholder="Suchen …" autocomplete="off" aria-label="Spule suchen"><ul id="f_picklist" role="listbox"></ul></div></div><input id="f_spool" type="number" min="1" step="1" inputmode="numeric" placeholder="z. B. 44"><button id="f_link" type="button">Übernehmen</button></div>
         <div class="hint wide" id="f_spoolhint"></div>
       </div>
 

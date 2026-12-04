@@ -332,6 +332,11 @@ fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Respon
         ("GET", "/app.js") => Response::asset(head, "text/javascript; charset=utf-8", PAGE_JS_GZ),
         ("GET", "/app_bg.wasm") => Response::asset(head, "application/wasm", PAGE_WASM_GZ),
         ("GET", "/api/status") => Response::json("200 OK", Body::Owned(status_json(&state::snapshot()))),
+        ("GET", "/api/spoolman/list") => Response::json("200 OK", Body::Owned(spool_list_json())),
+        ("POST", "/api/spoolman/list") => {
+            state::request_list();
+            Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
+        }
         ("POST", "/api/tare") => {
             state::request_tare();
             Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
@@ -528,6 +533,7 @@ fn status_json(s: &Status) -> String {
     }
     let _ = write!(j, ",\"uptime_s\":{},", s.uptime_s);
     field_f32(&mut j, "weight_g", s.weight);
+    let _ = write!(j, ",\"settled\":{}", s.settled);
     let _ = write!(j, ",\"spread_g\":{:.1}", s.spread);
     let _ = write!(j, ",\"nfc_ready\":{}", s.nfc_ready);
     match s.last_tare {
@@ -699,6 +705,33 @@ fn save_settings(body: &str) -> Result<(), &'static str> {
 }
 
 /// The form data, with the member names `TagData::from_json` reads.
+/// The spool list for the choice on the form.
+fn spool_list_json() -> String {
+    critical_section::with(|cs| {
+        let list = state::SPOOL_LIST.borrow_ref(cs);
+        let mut j = String::with_capacity(64 + list.spools.len() * 96);
+        let _ = write!(j, "{{\"state\":\"{}\",\"spools\":[", list.state);
+        for (i, s) in list.spools.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let _ = write!(j, "{{\"id\":{},", s.id);
+            field_str(&mut j, "vendor", s.vendor.as_deref());
+            j.push(',');
+            field_str(&mut j, "name", s.name.as_deref());
+            j.push(',');
+            field_str(&mut j, "material", s.material.as_deref());
+            j.push(',');
+            field_str(&mut j, "color", s.color.as_deref());
+            j.push(',');
+            field_f32(&mut j, "remaining_g", s.remaining);
+            j.push('}');
+        }
+        j.push_str("]}");
+        j
+    })
+}
+
 fn tag_data_json(j: &mut String, d: &TagData) {
     j.push('{');
     field_str(j, "brand", d.brand.as_deref());

@@ -79,6 +79,28 @@ pub fn boolean(obj: &str, key: &str) -> Option<bool> {
     }
 }
 
+/// The values of a JSON array as far as they are complete, and whether the array ended
+/// (a long answer may be cut off at the end of the buffer).
+pub fn array_items(json: &str) -> Option<(alloc::vec::Vec<&str>, bool)> {
+    let mut rest = json.trim_start().strip_prefix('[')?;
+    let mut items = alloc::vec::Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with(']') {
+            return Some((items, true));
+        }
+        let Some(len) = value_len(rest) else {
+            return Some((items, false));
+        };
+        items.push(&rest[..len]);
+        rest = rest[len..].trim_start();
+        match rest.strip_prefix(',') {
+            Some(r) => rest = r,
+            None => return Some((items, rest.starts_with(']'))),
+        }
+    }
+}
+
 /// Length of a string body up to (not including) its closing quote; the opening one is gone.
 fn string_len(s: &str) -> Option<usize> {
     let mut escaped = false;
