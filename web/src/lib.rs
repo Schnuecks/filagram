@@ -130,8 +130,8 @@ async fn tick() -> Result<(), JsValue> {
                     format!("Leerspule {} g aus Spoolman · Tag sagt {} g", grams(Some(e)), grams(Some(c)))
                 }
                 (Some(e), _) => format!("Leerspule {} g aus Spoolman", grams(Some(e))),
-                (None, Some(c)) => format!("Leerspule {} g {source}", grams(Some(c))),
-                (None, None) => String::new(),
+                // Without Spoolman the table below names the empty spool
+                (None, _) => String::new(),
             },
         );
         let filament = w.zip(empty).map(|(w, c)| w - c);
