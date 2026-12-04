@@ -119,6 +119,10 @@ const NFC_INIT_TRIES: u32 = 5;
 const NFC_INIT_RETRY_MS: u32 = 200;
 /// Writing the weight needs a reading at most this spread, so no hand is on the spool.
 const WRITE_STEADY_G: f32 = 2.0;
+/// The weight counts as settled once it stayed within this band for `SETTLE_MS`; a short
+/// pause of a hand turning the spool to find the tag does not.
+const SETTLE_G: f32 = 1.0;
+const SETTLE_MS: u64 = 3000;
 /// Writes per block before giving up; a tag moved during the write may miss one.
 const WRITE_TRIES: u32 = 3;
 
@@ -321,6 +325,8 @@ fn main() -> ! {
     let mut atom_pressed = false;
     // Weight and spread of the last reading, for writing to the tag
     let mut last_reading: Option<(f32, f32)> = None;
+    // Weight the current settling started from, and when
+    let mut settle_from: Option<(f32, u64)> = None;
     let mut write_seq = 0u32;
     let mut last_led = RGB8::default();
     loop {
@@ -444,11 +450,21 @@ fn main() -> ! {
             let grams = (raw - zero) as f32 / cpg;
             let filament = spool.as_ref().map(|s| filament_text(s, grams)).unwrap_or_default();
             line!("{:.1} g  (raw={} spread={:.1} g){}", grams, raw, spread_g, filament);
-            last_reading = Some((grams, spread_g));
-            let uptime_s = (esp_hal::time::Instant::now().duration_since_epoch().as_millis() / 1000) as u32;
+            let now_ms = esp_hal::time::Instant::now().duration_since_epoch().as_millis();
+            settle_from = match settle_from {
+                Some((from, since)) if spread_g <= WRITE_STEADY_G && (grams - from).abs() <= SETTLE_G => {
+                    Some((from, since))
+                }
+                _ => Some((grams, now_ms)),
+            };
+            let settled = settle_from.is_some_and(|(_, since)| now_ms - since >= SETTLE_MS);
+            // A weight that has not settled yet is not written anywhere
+            last_reading = Some((grams, if settled { spread_g } else { f32::INFINITY }));
+            let uptime_s = (now_ms / 1000) as u32;
             state::update(|s| {
                 s.weight = Some(grams);
                 s.spread = spread_g;
+                s.settled = settled;
                 s.uptime_s = uptime_s;
                 s.spoolman.configured = settings::spoolman_configured();
             });

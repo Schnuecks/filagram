@@ -68,9 +68,13 @@ async fn tick() -> Result<(), JsValue> {
     let weight = num(&s, "weight_g");
     let w = steady(weight);
     set_text("weight", &grams(w));
+    let settled = get(&s, "settled").as_bool() == Some(true);
     el("spread").set_inner_html(&match (weight, num(&s, "spread_g")) {
-        (Some(_), Some(spread)) if spread <= WRITE_STEADY_G => {
+        (Some(_), Some(spread)) if settled => {
             format!(r#"<span class="dot ok"></span>ruhig (Streuung {spread:.1} g)"#)
+        }
+        (Some(_), Some(spread)) if spread <= WRITE_STEADY_G => {
+            format!(r#"<span class="dot wait"></span>wird ruhig … (Streuung {spread:.1} g)"#)
         }
         (Some(_), Some(spread)) => {
             format!(r#"<span class="dot wait"></span>schwingt … (Streuung {spread:.1} g)"#)
@@ -283,9 +287,14 @@ async fn write() {
         }
     }
     write_button().set_disabled(true);
-    set_text("writenote", "Wird gespeichert … Spule nicht bewegen.");
     set_text("spoolmannote", "");
     MEASURE_FOR.set(None);
+    // A hand that just let go of the spool still moves it a little: wait for a settled weight
+    if wait_settled("writenote").await.is_none() {
+        write_button().set_disabled(false);
+        return;
+    }
+    set_text("writenote", "Wird gespeichert … Spule nicht bewegen.");
     let request = async {
         let s = fetch_json("/api/status", "GET").await?;
         WRITE_FROM.set(Some(num(&get(&s, "last_write"), "seq").unwrap_or(0.0)));
@@ -527,7 +536,25 @@ fn json_headers() -> JsValue {
     headers.into()
 }
 
-async fn sleep(ms: i32) {
+/// Waits up to 15 s for a settled weight, telling so in `note`; the status with it, or
+/// `None` if it did not settle.
+pub(crate) async fn wait_settled(note: &str) -> Option<JsValue> {
+    for i in 0..30 {
+        if let Ok(s) = fetch_json("/api/status", "GET").await
+            && get(&s, "settled").as_bool() == Some(true)
+        {
+            return Some(s);
+        }
+        if i == 0 {
+            set_text(note, "Warte, bis die Waage ruhig ist … Spule nicht berühren.");
+        }
+        sleep(500).await;
+    }
+    set_text(note, "Die Waage wurde nicht ruhig. Liegt die Hand noch an der Spule?");
+    None
+}
+
+pub(crate) async fn sleep(ms: i32) {
     let promise = Promise::new(&mut |resolve, _| {
         let _ = web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
     });

@@ -16,6 +16,8 @@ pub struct Status {
     pub weight: Option<f32>,
     /// Spread of the last reading, lowest to highest sample.
     pub spread: f32,
+    /// The weight stayed within 1 g for 3 s: no hand on the spool any more.
+    pub settled: bool,
     pub nfc_ready: bool,
     /// UID of the tag on the scale, `E0` first.
     pub tag_uid: Option<[u8; 8]>,
@@ -178,6 +180,7 @@ impl Spool {
 pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
     weight: None,
     spread: 0.0,
+    settled: false,
     nfc_ready: false,
     tag_uid: None,
     spool: None,

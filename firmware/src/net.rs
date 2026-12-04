@@ -533,6 +533,7 @@ fn status_json(s: &Status) -> String {
     }
     let _ = write!(j, ",\"uptime_s\":{},", s.uptime_s);
     field_f32(&mut j, "weight_g", s.weight);
+    let _ = write!(j, ",\"settled\":{}", s.settled);
     let _ = write!(j, ",\"spread_g\":{:.1}", s.spread);
     let _ = write!(j, ",\"nfc_ready\":{}", s.nfc_ready);
     match s.last_tare {
