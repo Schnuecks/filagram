@@ -186,13 +186,10 @@ pub async fn task(stack: Stack<'static>) {
                 && stack.is_config_up()
             {
                 let mut answer = vec![0u8; SPOOL_ANSWER_MAX];
-                if let Ok(Some((id, _))) = spool_by_tag(stack, &server, &uid, &mut answer).await {
+                if let Ok(Some((id, len))) = spool_by_tag(stack, &server, &uid, &mut answer).await {
                     line!("SPOOLMAN: tag {} now linked to spool #{}", Hex(&uid), id);
-                    state::update(|s| {
-                        if s.spoolman.tag == Some(uid) && s.spoolman.lookup == Lookup::Unlinked {
-                            s.spoolman.lookup = Lookup::Linked(id);
-                        }
-                    });
+                    let list = json::text(&answer[..len]).trim_start().strip_prefix('[').unwrap_or("");
+                    set_linked(uid, id, list);
                 }
             }
         }
@@ -204,6 +201,10 @@ pub async fn task(stack: Stack<'static>) {
                     s.spoolman.lookup = lookup;
                 }
             });
+            // The empty spool and what is left, for the weight on the page
+            if let Lookup::Linked(_) = lookup {
+                let _ = fetch_spool(stack, &server, scan.uid).await;
+            }
         }
         if let Some(measure) = state::take_measure_request() {
             let (result, remaining) =
@@ -285,7 +286,13 @@ async fn send_measure(stack: Stack<'static>, server: &Target, measure: &MeasureR
     let mut answer = vec![0u8; ANSWER_MAX];
     match request(stack, server, "PUT", &path, &body, &mut answer).await {
         Ok((200..=299, len)) => {
-            ("measured", json::number(json::text(&answer[..len]), "remaining_weight").map(|v| v as f32))
+            let remaining = json::number(json::text(&answer[..len]), "remaining_weight").map(|v| v as f32);
+            state::update(|s| {
+                if s.spoolman.tag == Some(measure.uid) && s.spoolman.lookup == Lookup::Linked(id) {
+                    s.spoolman.remaining = remaining;
+                }
+            });
+            ("measured", remaining)
         }
         Ok((status, _)) => {
             line!("SPOOLMAN: measure answered {}", status);
@@ -302,12 +309,8 @@ async fn send_measure(stack: Stack<'static>, server: &Target, measure: &MeasureR
 async fn fetch_spool(stack: Stack<'static>, server: &Target, uid: [u8; 8]) -> Result<(u32, TagData), &'static str> {
     let mut answer = vec![0u8; SPOOL_ANSWER_MAX];
     let (spool_id, len) = spool_by_tag(stack, server, &uid, &mut answer).await?.ok_or("not_linked")?;
-    state::update(|s| {
-        if s.spoolman.tag == Some(uid) {
-            s.spoolman.lookup = Lookup::Linked(spool_id);
-        }
-    });
     let spool = json::text(&answer[..len]).trim_start().strip_prefix('[').ok_or("no_spool_data")?;
+    set_linked(uid, spool_id, spool);
     Ok((spool_id, spool_data(spool).ok_or("no_spool_data")?))
 }
 
@@ -373,11 +376,6 @@ async fn link_and_fetch(
     }
     drop(answer);
     line!("SPOOLMAN: tag {} linked to spool #{}", Hex(&uid), spool_id);
-    state::update(|s| {
-        if s.spoolman.tag == Some(uid) {
-            s.spoolman.lookup = Lookup::Linked(spool_id);
-        }
-    });
 
     let mut path = String::new();
     let _ = write!(path, "/api/v1/spool/{}", spool_id);
@@ -393,7 +391,9 @@ async fn link_and_fetch(
             return Err(("unreachable", None));
         }
     };
-    let data = spool_data(json::text(&answer[..len])).ok_or(("no_spool_data", None))?;
+    let spool = json::text(&answer[..len]);
+    set_linked(uid, spool_id, spool);
+    let data = spool_data(spool).ok_or(("no_spool_data", None))?;
     Ok(("linked", spool_id, data))
 }
 
@@ -424,6 +424,21 @@ async fn spool_by_tag(
     }
     let id = json::number(list, "id").ok_or("no_spool_data")?;
     Ok(Some((id as u32, len)))
+}
+
+/// Notes that the tag on the scale is linked to spool `id`, with that spool's empty weight
+/// and what is left from its JSON (empty if unknown).
+fn set_linked(uid: [u8; 8], id: u32, spool: &str) {
+    let data = spool_data(spool);
+    let empty = data.as_ref().and_then(|d| d.empty_g).map(|g| g as f32);
+    let remaining = json::number(spool, "remaining_weight").filter(|g| g.is_finite()).map(|g| g as f32);
+    state::update(|s| {
+        if s.spoolman.tag == Some(uid) {
+            s.spoolman.lookup = Lookup::Linked(id);
+            s.spoolman.empty = empty;
+            s.spoolman.remaining = remaining;
+        }
+    });
 }
 
 /// What a Spoolman spool says for the tag: filament and vendor, the spool's own weights

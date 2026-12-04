@@ -46,6 +46,9 @@ pub struct SpoolmanStatus {
     /// The tag the lookup belongs to.
     pub tag: Option<[u8; 8]>,
     pub lookup: Lookup,
+    /// Empty spool weight and filament left of the linked spool, as Spoolman has them.
+    pub empty: Option<f32>,
+    pub remaining: Option<f32>,
     /// Last weight sent with a write; `seq` is the one of the write it belongs to.
     pub last_measure: Option<WriteResult>,
 }
@@ -185,7 +188,14 @@ pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
     last_write: None,
     last_program: None,
     spoolman_fill: None,
-    spoolman: SpoolmanStatus { configured: false, tag: None, lookup: Lookup::None, last_measure: None },
+    spoolman: SpoolmanStatus {
+        configured: false,
+        tag: None,
+        lookup: Lookup::None,
+        empty: None,
+        remaining: None,
+        last_measure: None,
+    },
 }));
 
 /// Set by the scale loop, taken by the Spoolman task on the other core.
