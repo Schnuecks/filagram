@@ -137,7 +137,7 @@ jobs:
           cp install/index.html installer/
           install/split.sh filagram-esp32s3.bin installer
           # The version the firmware reports over Improv, as build.rs makes it
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' firmware/Cargo.toml | head -n 1)+${SPOOL_COMMIT:0:7}"
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' firmware/Cargo.toml | head -n 1)+$(printf %s "$SPOOL_COMMIT" | cut -c1-7)"
           sed "s/\"version\": \"[^\"]*\"/\"version\": \"$version\"/" install/manifest.json > installer/manifest.json
           grep '"version"' installer/manifest.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
