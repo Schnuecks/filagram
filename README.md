@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="Filagram: reads the OpenPrintTag on your filament, weighs what is left and keeps Spoolman up to date" width="100%">
+  <img src="docs/assets/banner.png" alt="Filagram: reads and writes the OpenPrintTag on your filament and weighs what is left; the data stays on the spool" width="100%">
 </p>
 
 <p align="center">
@@ -11,11 +11,12 @@
 
 # Filagram
 
-A station next to the 3D printer. Put a spool on it: it reads and writes the
-[OpenPrintTag](https://specs.openprinttag.org) NFC-V tag, weighs the spool, calculates the remaining filament and keeps
-[Spoolman](https://github.com/Donkie/Spoolman) up to date — or works completely standalone.
+A station next to the 3D printer. Put a spool on it: it reads the
+[OpenPrintTag](https://specs.openprinttag.org) NFC-V tag, weighs the spool and writes what is left back to the tag.
+The data lives on the spool itself, so every OpenPrintTag reader can use it: no server, no account, no cloud.
+[Spoolman](https://github.com/Donkie/Spoolman) can be connected if you use it.
 
-<img src="docs/assets/modes.png" alt="01 Identify: reads and writes OpenPrintTag tags. 02 Measure: 5 kg load cell with 2-point calibration. 03 Report: sends tags and weights to Spoolman." width="100%">
+<img src="docs/assets/modes.png" alt="01 Identify: reads and writes OpenPrintTag tags. 02 Measure: 5 kg load cell with 2-point calibration. 03 Keep: writes what is left back to the tag, Spoolman optional." width="100%">
 
 ## Build one
 
@@ -43,6 +44,16 @@ All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `c
 > FILAGRAM.LOCAL ....... READY
 ```
 
+## What it does
+
+* **Weigh and keep:** Put a spool on the plate and the page shows the filament left. One press writes it to the tag, so the next printer, the next station or your phone reads the same number.
+* **Tag your own spools:** A form writes complete OpenPrintTag tags (maker, material, colour, weights, temperatures) to blank ISO 15693 tags, with saved templates and a built-in table of empty spool weights from SpoolmanDB. The empty spool can also be weighed on the station.
+* **Works on its own:** Everything above needs nothing but the station and a browser in the same network.
+
+## Optional: Spoolman
+
+If you run [Spoolman](https://github.com/Donkie/Spoolman), enter its address in the station's settings (HTTP or HTTPS, IP or hostname). The station then reports every tag it reads and sends the weight to the linked spool when you save it. To link a tag, enter the spool's number in the tag form: the station links the tag in Spoolman and fills the form from that spool, ready to write. Leave the address empty and the station never contacts Spoolman.
+
 ## Features
 
 * **Browser setup & updates:** Flash and configure Wi-Fi straight from a browser via ESP Web Tools + Improv Serial (`install/`). Updates preserve the `nvs` partition (zero point, calibration and settings).
@@ -52,7 +63,7 @@ All printable parts live in `hardware/station.scad` (`base`, `plate`, `cone`, `c
   * Live weight, tare and persistent **2-point scale calibration** stored in flash.
   * Remaining filament calculation using the tag's `empty_container_weight` or the embedded SpoolmanDB empty-spool fallback table.
   * Delta-only `consumed_weight` writes with full read-back verification, plus a full OpenPrintTag writer form (with `write_protection` check).
-  * Optional **Spoolman** integration (IPv4 or hostname via DNS): automatic tag scan reporting, gross weight updates (`/measure`) and linking a tag to a Spoolman spool by its number, which fills the tag writer form from that spool.
+  * Optional **Spoolman** client (IPv4 or hostname via DNS, HTTP or TLS 1.3): tag scans (`/tag/scan`), gross weight updates (`/measure`) and tag linking (`/spool/{id}/tag`).
 * **Status RGB LED:** Ambient status feedback on the AtomS3 Lite (amber offline, dim cyan ready, green OpenPrintTag, violet non-OPT tag, green/red flash on write/tare/calibration).
 
 ## Repository Layout

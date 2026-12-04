@@ -220,6 +220,9 @@ function __wbg_get_imports() {
         __wbg_set_oninput_7fc78017735a30c3: function(arg0, arg1) {
             arg0.oninput = arg1;
         },
+        __wbg_set_open_e31521c242b832f9: function(arg0, arg1) {
+            arg0.open = arg1 !== 0;
+        },
         __wbg_set_textContent_0177b2a6d9293c2c: function(arg0, arg1, arg2) {
             arg0.textContent = arg1 === 0 ? undefined : getStringFromWasm0(arg1, arg2);
         },
@@ -256,7 +259,7 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 126, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 127, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4cda88829452f34a___convert__closures_____invoke___wasm_bindgen_4cda88829452f34a___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_4cda88829452f34a___JsError___true_);
             return ret;
         },

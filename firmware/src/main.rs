@@ -643,6 +643,8 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
             s.spool = None;
             s.spoolman.tag = None;
             s.spoolman.lookup = Lookup::None;
+            s.spoolman.empty = None;
+            s.spoolman.remaining = None;
         });
         return;
     };
@@ -677,6 +679,10 @@ fn poll_tag(nfc: &mut Nfc<'_, '_>, current: &mut Option<Uid>, spool: &mut Option
             state::update(|s| {
                 s.tag_uid = Some(uid);
                 s.spool = shown;
+                if s.spoolman.tag != Some(uid) {
+                    s.spoolman.empty = None;
+                    s.spoolman.remaining = None;
+                }
                 s.spoolman.tag = Some(uid);
                 s.spoolman.lookup = if spoolman { Lookup::Pending } else { Lookup::None };
             });

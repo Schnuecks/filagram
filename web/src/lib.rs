@@ -78,6 +78,12 @@ async fn tick() -> Result<(), JsValue> {
     });
 
     let tag = text(&s, "tag_uid");
+    let sm = get(&s, "spoolman");
+    // Spoolman's empty spool weight for a linked spool; it wins over the tag's
+    let sm_empty = match text(&sm, "lookup").as_deref() {
+        Some("linked") => num(&sm, "empty_g"),
+        _ => None,
+    };
     let mut rows = row("Tag", Some(tag.as_deref().map(esc).unwrap_or_else(|| "kein Tag".into())));
     let p = get(&s, "spool");
     if p.is_object() {
@@ -114,8 +120,24 @@ async fn tick() -> Result<(), JsValue> {
         rows += &row("Voll", full.map(|v| format!("{} g", grams(Some(v)))));
         rows += &row("Laut Tag übrig", tag_remaining.map(|v| format!("{} g", grams(Some(v)))));
 
-        let filament = w.zip(container).map(|(w, c)| w - c);
+        // The tag's empty spool differs from Spoolman's: the tag holds older data
+        let stale = matches!((sm_empty, container), (Some(e), Some(c)) if (e - c).abs() >= 1.0);
+        let empty = sm_empty.or(container);
+        set_text(
+            "emptynote",
+            &match (sm_empty, container) {
+                (Some(e), Some(c)) if stale => {
+                    format!("Leerspule {} g aus Spoolman · Tag sagt {} g", grams(Some(e)), grams(Some(c)))
+                }
+                (Some(e), _) => format!("Leerspule {} g aus Spoolman", grams(Some(e))),
+                // Without Spoolman the table below names the empty spool
+                (None, _) => String::new(),
+            },
+        );
+        let filament = w.zip(empty).map(|(w, c)| w - c);
+        // The station writes the tag with the tag's own empty spool, so not while it is stale
         WRITABLE.set(match (filament, full) {
+            _ if stale => None,
             (Some(f), Some(full)) if full > 0.0 && f >= -20.0 => Some(f.clamp(0.0, full)),
             _ => None,
         });
@@ -130,6 +152,11 @@ async fn tick() -> Result<(), JsValue> {
 
         let delta_el = el("delta");
         match (filament, tag_remaining) {
+            _ if stale => {
+                delta_el.set_class_name("badge warn");
+                delta_el.set_text_content(Some("Tag veraltet"));
+                delta_el.set_hidden(false);
+            }
             (Some(f), Some(tr)) if f >= -20.0 => {
                 let (cls, label) = tag_delta(f, tr);
                 delta_el.set_class_name(cls);
@@ -157,6 +184,7 @@ async fn tick() -> Result<(), JsValue> {
     } else {
         WRITABLE.set(None);
         set_text("filament", "–");
+        set_text("emptynote", "");
         el("delta").set_hidden(true);
         let bar = el("bar");
         bar.style().set_property("width", "0")?;
@@ -166,7 +194,6 @@ async fn tick() -> Result<(), JsValue> {
             if tag.is_some() { "Tag ohne OpenPrintTag-Daten." } else { "Keine Spule mit Tag erkannt." },
         );
     }
-    let sm = get(&s, "spoolman");
     let spoolman_url = text(&get(&s, "settings"), "spoolman");
     let configured = get(&sm, "configured").as_bool() == Some(true);
     if configured && tag.is_some() {

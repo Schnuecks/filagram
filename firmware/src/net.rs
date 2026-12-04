@@ -618,6 +618,10 @@ fn status_json(s: &Status) -> String {
         }
         _ => j.push_str("\"spool_id\":null,"),
     }
+    field_f32(&mut j, "empty_g", sm.empty);
+    j.push(',');
+    field_f32(&mut j, "remaining_g", sm.remaining);
+    j.push(',');
     match sm.last_measure {
         Some(m) => {
             let _ = write!(j, "\"last_measure\":{{\"seq\":{},\"result\":\"{}\",", m.seq, m.result);
