@@ -276,6 +276,49 @@ pub struct FillAsk {
     pub take_over: bool,
 }
 
+/// One spool of the Spoolman list for the form, with just what the choice shows.
+#[derive(Clone)]
+pub struct SpoolEntry {
+    pub id: u32,
+    pub vendor: Option<String>,
+    pub name: Option<String>,
+    pub material: Option<String>,
+    /// `rrggbb` as Spoolman has it.
+    pub color: Option<String>,
+    pub remaining: Option<f32>,
+}
+
+/// The spools in Spoolman (without archived ones) for the choice on the form.
+pub struct SpoolList {
+    /// `none`, `loading`, `ready`, or why loading failed.
+    pub state: &'static str,
+    pub spools: Vec<SpoolEntry>,
+}
+
+pub static SPOOL_LIST: Mutex<RefCell<SpoolList>> =
+    Mutex::new(RefCell::new(SpoolList { state: "none", spools: Vec::new() }));
+static LIST_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Asks the Spoolman task to load the spool list.
+pub fn request_list() {
+    critical_section::with(|cs| SPOOL_LIST.borrow_ref_mut(cs).state = "loading");
+    LIST_ASKED.store(true, Ordering::Relaxed);
+}
+
+pub fn take_list_request() -> bool {
+    LIST_ASKED.swap(false, Ordering::Relaxed)
+}
+
+pub fn set_list(state: &'static str, spools: Option<Vec<SpoolEntry>>) {
+    critical_section::with(|cs| {
+        let mut list = SPOOL_LIST.borrow_ref_mut(cs);
+        list.state = state;
+        if let Some(spools) = spools {
+            list.spools = spools;
+        }
+    });
+}
+
 /// Asks the Spoolman task for the spool of the tag on the scale, linking it first to `spool`.
 pub fn request_fill(spool: Option<u32>, take_over: bool) {
     let seq = FILL_SEQ.fetch_add(1, Ordering::Relaxed) + 1;

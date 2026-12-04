@@ -20,6 +20,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
+use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use embassy_net::dns::DnsQueryType;
@@ -33,7 +34,7 @@ use esp_println::print;
 use rand_core::{CryptoRng, RngCore};
 
 use crate::json;
-use crate::state::{self, FillResult, Lookup, MeasureRequest, ScanRequest, WriteResult};
+use crate::state::{self, FillResult, Lookup, MeasureRequest, ScanRequest, SpoolEntry, WriteResult};
 use crate::tagdata::{self, TagData};
 
 /// How often the task looks for work from the scale loop.
@@ -54,6 +55,11 @@ const READER_NAME: &str = "Filagram";
 const ANSWER_MAX: usize = 4096;
 /// A whole spool with its filament, vendor, comments and extra fields.
 const SPOOL_ANSWER_MAX: usize = 12 * 1024;
+/// Spools fetched per request for the list; a spool takes about 1 KiB.
+const LIST_PAGE: usize = 10;
+const LIST_ANSWER_MAX: usize = 16 * 1024;
+/// The list keeps at most this many spools.
+const LIST_MAX: usize = 300;
 
 macro_rules! line {
     ($($arg:tt)*) => {{
@@ -169,6 +175,9 @@ pub async fn task(stack: Stack<'static>) {
         }
         let Some(server) = server else {
             let _ = (state::take_scan_request(), state::take_measure_request());
+            if state::take_list_request() {
+                state::set_list("not_configured", Some(Vec::new()));
+            }
             if let Some(ask) = state::take_fill_ask() {
                 state::update(|s| {
                     s.spoolman_fill =
@@ -213,6 +222,19 @@ pub async fn task(stack: Stack<'static>) {
             state::update(|s| {
                 s.spoolman.last_measure = Some(WriteResult { seq: measure.seq, result, remaining });
             });
+        }
+        if state::take_list_request() {
+            let list = if online(stack).await { load_spools(stack, &server).await } else { Err("offline") };
+            match list {
+                Ok(spools) => {
+                    line!("SPOOLMAN: {} spools in the list", spools.len());
+                    state::set_list("ready", Some(spools));
+                }
+                Err(e) => {
+                    line!("SPOOLMAN: spool list failed: {}", e);
+                    state::set_list(e, None);
+                }
+            }
         }
         if let Some(ask) = state::take_fill_ask() {
             let tag = state::snapshot().spoolman.tag;
@@ -424,6 +446,57 @@ async fn spool_by_tag(
     }
     let id = json::number(list, "id").ok_or("no_spool_data")?;
     Ok(Some((id as u32, len)))
+}
+
+/// All spools that are not archived, a page at a time, with just what the choice shows.
+async fn load_spools(stack: Stack<'static>, server: &Target) -> Result<Vec<SpoolEntry>, &'static str> {
+    let mut spools = Vec::new();
+    let mut answer = vec![0u8; LIST_ANSWER_MAX];
+    let mut path = String::new();
+    while spools.len() < LIST_MAX {
+        path.clear();
+        let _ = write!(path, "/api/v1/spool?sort=id:asc&limit={}&offset={}", LIST_PAGE, spools.len());
+        let len = match request(stack, server, "GET", &path, "", &mut answer).await {
+            Ok((200..=299, len)) => len,
+            Ok((status, _)) => {
+                line!("SPOOLMAN: spool list answered {}", status);
+                return Err("http_error");
+            }
+            Err(e) => {
+                line!("SPOOLMAN: spool list failed: {}", e);
+                return Err("unreachable");
+            }
+        };
+        // A page cut off at the end of the buffer still gives its complete spools; the next
+        // page starts after them
+        let (items, ended) = json::array_items(json::text(&answer[..len])).ok_or("no_spool_data")?;
+        if items.is_empty() {
+            if ended {
+                break;
+            }
+            return Err("no_spool_data");
+        }
+        let count = items.len();
+        spools.extend(items.into_iter().filter_map(spool_entry));
+        if ended && count < LIST_PAGE {
+            break;
+        }
+    }
+    Ok(spools)
+}
+
+fn spool_entry(spool: &str) -> Option<SpoolEntry> {
+    let id = json::number(spool, "id")? as u32;
+    let filament = json::member(spool, "filament").unwrap_or("{}");
+    let vendor = json::member(filament, "vendor").filter(|v| v.starts_with('{'));
+    Some(SpoolEntry {
+        id,
+        vendor: vendor.and_then(|v| json::string(v, "name")),
+        name: json::string(filament, "name"),
+        material: json::string(filament, "material"),
+        color: json::string(filament, "color_hex"),
+        remaining: json::number(spool, "remaining_weight").filter(|g| g.is_finite()).map(|g| g as f32),
+    })
 }
 
 /// Notes that the tag on the scale is linked to spool `id`, with that spool's empty weight

@@ -30,6 +30,8 @@ thread_local! {
     static COLOR_SET: Cell<bool> = const { Cell::new(false) };
     /// The spool number was typed in, so the status does not overwrite it.
     static SPOOL_TYPED: Cell<bool> = const { Cell::new(false) };
+    /// The spool list from Spoolman is being loaded.
+    static LIST_LOADING: Cell<bool> = const { Cell::new(false) };
     /// The tag the spool number was filled in for.
     static SPOOL_TAG: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Empty spool weight the table suggests for the form.
@@ -53,6 +55,10 @@ pub fn start() {
     on_click("f_fromtag", from_tag);
     on_click("f_link", || spawn_local(link(false)));
     on_input("f_spool", || SPOOL_TYPED.set(true));
+    on_change("f_spoolsel", || {
+        set_value("f_spool", &value("f_spoolsel"));
+        SPOOL_TYPED.set(true);
+    });
     on_click("f_weigh", weigh);
     on_click("f_usesuggest", use_suggestion);
     on_click("f_fromscale", from_scale);
@@ -166,6 +172,77 @@ fn opened() {
     if value("f_brand").is_empty() && value("f_name").is_empty() {
         from_tag();
     }
+    let configured = status(|s| get(&get(s, "spoolman"), "configured").as_bool() == Some(true));
+    if configured && !LIST_LOADING.get() {
+        spawn_local(load_list());
+    }
+}
+
+/// Loads the spools from Spoolman into the choice; the number field stays if that fails.
+async fn load_list() {
+    LIST_LOADING.set(true);
+    let select = el("f_spoolsel");
+    if select.child_element_count() == 0 {
+        select.set_inner_html(r#"<option value="">Liste wird geladen …</option>"#);
+        select.set_hidden(false);
+        el("f_spool").set_hidden(true);
+    }
+    let mut list = JsValue::NULL;
+    if post_json("/api/spoolman/list", "").await.is_ok() {
+        // The station fetches it a page at a time over the network; that takes a few seconds
+        for _ in 0..90 {
+            sleep(700).await;
+            match fetch_json("/api/spoolman/list", "GET").await {
+                Ok(l) if text(&l, "state").as_deref() == Some("loading") => {}
+                Ok(l) => {
+                    list = l;
+                    break;
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    LIST_LOADING.set(false);
+    let spools: Vec<JsValue> = get(&list, "spools").dyn_into::<Array>().map(|a| a.iter().collect()).unwrap_or_default();
+    if text(&list, "state").as_deref() != Some("ready") || spools.is_empty() {
+        select.set_hidden(true);
+        select.set_inner_html("");
+        el("f_spool").set_hidden(false);
+        set_text("f_spoollabel", "Spule Nr.");
+        return;
+    }
+    let mut entries: Vec<(String, f64, String)> = spools
+        .iter()
+        .filter_map(|s| {
+            let id = num(s, "id")?;
+            let name = [text(s, "vendor"), text(s, "name")].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let mut label = format!("#{id}");
+            for part in [Some(name.clone()), text(s, "material")].into_iter().flatten().filter(|p| !p.is_empty()) {
+                label += &format!(" · {part}");
+            }
+            if let Some(r) = num(s, "remaining_g") {
+                label += &format!(" · {} g", grams(Some(r)));
+            }
+            Some((name.to_lowercase(), id, label))
+        })
+        .collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut options = String::from(r#"<option value="">Spule wählen …</option>"#);
+    for (_, id, label) in &entries {
+        options += &format!(r#"<option value="{id}">{}</option>"#, esc(label));
+    }
+    select.set_inner_html(&options);
+    set_value("f_spoolsel", &value("f_spool"));
+    select.set_hidden(false);
+    el("f_spool").set_hidden(true);
+    set_text("f_spoollabel", "Spule");
+}
+
+async fn sleep(ms: i32) {
+    let wait = js_sys::Promise::new(&mut |resolve, _| {
+        let _ = web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(wait).await;
 }
 
 fn from_tag() {
@@ -393,12 +470,13 @@ fn spool_row(sm: &JsValue, tag: Option<&str>) {
     }
     if !SPOOL_TYPED.get() {
         set_value("f_spool", &linked.map(|id| format!("{id}")).unwrap_or_default());
+        set_value("f_spoolsel", &value("f_spool"));
     }
     let typed = spool_number();
     let same = typed.is_some() && typed == linked;
     set_text("f_link", if same { "Übernehmen" } else { "Verknüpfen" });
     let hint = match (tag, text(sm, "lookup").as_deref(), linked) {
-        (None, _, _) => "Spule mit Tag auflegen, dann die Nummer der Spule aus Spoolman eingeben.".into(),
+        (None, _, _) => "Spule mit Tag auflegen, dann ihre Spule in Spoolman wählen.".into(),
         (Some(_), _, Some(id)) if same => {
             format!("Tag gehört zu Spule #{id}. „Übernehmen“ füllt das Formular mit ihren Werten.")
         }
@@ -406,7 +484,7 @@ fn spool_row(sm: &JsValue, tag: Option<&str>) {
             format!("Tag gehört zu Spule #{id}. „Verknüpfen“ hängt ihn an die eingegebene Spule.")
         }
         (Some(_), Some("unlinked"), None) => {
-            "Tag noch keiner Spule zugeordnet. Nummer der Spule eingeben und „Verknüpfen“.".into()
+            "Tag noch keiner Spule zugeordnet. Spule wählen und „Verknüpfen“.".into()
         }
         (Some(_), Some("pending"), None) => "Spoolman wird gefragt …".into(),
         (Some(_), _, None) => "Spoolman nicht erreichbar. Eine Nummer lässt sich trotzdem versuchen.".into(),
@@ -426,7 +504,7 @@ async fn link(take_over: bool) {
         Some(n) => format!(r#"{{"spool":{n},"move":{take_over}}}"#),
         None if value("f_spool").trim().is_empty() => String::new(),
         None => {
-            set_text("formnote", "Bitte eine Spulennummer eingeben, z. B. 44.");
+            set_text("formnote", "Bitte eine Spule wählen.");
             return;
         }
     };
@@ -571,7 +649,7 @@ pub fn program_note(result: Option<&str>, remaining: Option<f64>) -> String {
 pub fn fill_note(result: Option<&str>) -> String {
     match result {
         Some("no_tag") => "Kein Tag auf der Waage.".into(),
-        Some("not_linked") => "Tag mit keiner Spule verknüpft. Nummer der Spule eingeben und „Verknüpfen“.".into(),
+        Some("not_linked") => "Tag mit keiner Spule verknüpft. Spule wählen und „Verknüpfen“.".into(),
         Some("no_spool") => "Diese Spule gibt es in Spoolman nicht.".into(),
         Some("not_configured") => "Keine Spoolman-Adresse eingestellt.".into(),
         Some("offline") => "Station ohne Netz.".into(),
