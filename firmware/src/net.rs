@@ -383,7 +383,7 @@ fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Respon
             // takes it off the spool or filament that holds it
             let spool = match crate::json::number(body, "spool") {
                 None => None,
-                Some(id) if id.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(&id) => Some(id as u32),
+                Some(id) if (1.0..=f64::from(u32::MAX)).contains(&id) && id == f64::from(id as u32) => Some(id as u32),
                 Some(_) => {
                     return Response::json("400 Bad Request", Body::Static(b"{\"ok\":false,\"error\":\"bad_spool\"}"));
                 }
