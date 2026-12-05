@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use critical_section::Mutex;
 
@@ -348,16 +348,21 @@ pub fn take_tare_request() -> bool {
     TARE_REQUEST.swap(false, Ordering::Relaxed)
 }
 
-/// Set by the web page, taken by the scale loop.
-static WRITE_REQUEST: AtomicBool = AtomicBool::new(false);
+/// Set by the web page, taken by the scale loop: 0 none, 1 tag and Spoolman, 2 Spoolman only.
+static WRITE_REQUEST: AtomicU8 = AtomicU8::new(0);
 
-pub fn request_write() {
-    WRITE_REQUEST.store(true, Ordering::Relaxed);
+/// Asks for the weight to be saved; `tag` false leaves the tag alone and sends it to
+/// Spoolman only.
+pub fn request_write(tag: bool) {
+    WRITE_REQUEST.store(if tag { 1 } else { 2 }, Ordering::Relaxed);
 }
 
-/// True once per request.
-pub fn take_write_request() -> bool {
-    WRITE_REQUEST.swap(false, Ordering::Relaxed)
+/// Once per request: whether the tag is to be written too.
+pub fn take_write_request() -> Option<bool> {
+    match WRITE_REQUEST.swap(0, Ordering::Relaxed) {
+        0 => None,
+        n => Some(n == 1),
+    }
 }
 
 pub fn update(f: impl FnOnce(&mut Status)) {

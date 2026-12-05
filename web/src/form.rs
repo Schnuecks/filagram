@@ -178,6 +178,18 @@ pub fn tick(s: &JsValue, other_busy: bool) {
 }
 
 /// Opening the form fills it from the tag, if it is still empty.
+/// Opens "Tag beschreiben", with `scroll` also bringing it into view.
+pub fn open_card(scroll: bool) {
+    let card: web_sys::HtmlDetailsElement = el("tagcard").unchecked_into();
+    if !card.open() {
+        card.set_open(true);
+        opened();
+    }
+    if scroll {
+        card.scroll_into_view();
+    }
+}
+
 fn opened() {
     if value("f_brand").is_empty() && value("f_name").is_empty() {
         from_tag();
@@ -650,7 +662,8 @@ pub fn program_note(result: Option<&str>, remaining: Option<f64>) -> String {
             None => "Tag beschrieben.".into(),
         },
         Some("pending") => "Wird geschrieben … Spule nicht bewegen.".into(),
-        Some("no_tag" | "tag_gone") => "Kein Tag auf der Waage.".into(),
+        Some("no_tag") => "Kein Tag auf der Waage.".into(),
+        Some("tag_gone") => "Tag nicht gefunden, Spule ruhig hinlegen und noch einmal.".into(),
         Some("write_protected") => {
             "Der Tag ist schreibgeschützt (Hersteller-Tag). Nur das Restgewicht kann gespeichert werden.".into()
         }

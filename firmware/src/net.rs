@@ -359,7 +359,8 @@ fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Respon
             Response::json("200 OK", Body::Static(b"{\"ok\":true}"))
         }
         ("POST", "/api/write") => {
-            state::request_write();
+            // `{"tag":false}` sends the weight to Spoolman only
+            state::request_write(crate::json::boolean(body, "tag") != Some(false));
             Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
         }
         ("POST", "/api/tag") => {
