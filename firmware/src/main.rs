@@ -362,9 +362,11 @@ fn main() -> ! {
             last_led = RGB8::default();
             continue;
         }
-        if state::take_write_request() {
+        if let Some(to_tag) = state::take_write_request() {
             write_seq += 1;
-            let result = if nfc_ready {
+            let result = if !to_tag {
+                Err("skipped")
+            } else if nfc_ready {
                 write_weight(&mut nfc, tag_uid.as_ref(), &mut spool, last_reading)
             } else {
                 Err("no_reader")
@@ -374,6 +376,7 @@ fn main() -> ! {
                     flash_led(&mut led, &delay, RGB8::new(0, 45, 0), 2);
                     ("written", Some(remaining))
                 }
+                Err("skipped") => ("skipped", None),
                 Err(reason) => {
                     flash_led(&mut led, &delay, RGB8::new(45, 0, 0), 3);
                     (reason, None)
@@ -732,7 +735,7 @@ fn write_weight(
     // The tag stores whole grams of consumed filament
     let consumed = round_half_up(full - filament.clamp(0.0, full));
 
-    if nfc.inventory().ok().flatten().as_ref() != Some(uid) {
+    if !still_there(nfc, uid) {
         return Err("tag_gone");
     }
     let info = nfc.system_info(uid).map_err(|e| {
@@ -806,10 +809,16 @@ fn write_blocks(
     Ok(())
 }
 
+/// Whether tag `uid` answers; a tag at the edge of the field misses an inventory now and
+/// then, so it gets a few tries.
+fn still_there(nfc: &mut Nfc<'_, '_>, uid: &Uid) -> bool {
+    (0..WRITE_TRIES).any(|_| nfc.inventory().ok().flatten().as_ref() == Some(uid))
+}
+
 /// Writes the whole tag anew from the fields of the form; returns the filament the
 /// tag holds now.
 fn program_tag(nfc: &mut Nfc<'_, '_>, uid: Option<&Uid>, program: &ProgramRequest) -> Result<f32, &'static str> {
-    if uid != Some(&program.uid) || nfc.inventory().ok().flatten().as_ref() != Some(&program.uid) {
+    if uid != Some(&program.uid) || !still_there(nfc, &program.uid) {
         return Err("tag_gone");
     }
     let uid = &program.uid;

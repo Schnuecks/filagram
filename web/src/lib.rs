@@ -11,7 +11,7 @@ mod pick;
 mod settings;
 mod update;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 
 use js_sys::{Promise, Reflect};
@@ -39,6 +39,12 @@ thread_local! {
     static SPOOLMAN_READY: Cell<bool> = const { Cell::new(false) };
     /// Number of the write whose Spoolman result is still to come.
     static MEASURE_FOR: Cell<Option<f64>> = const { Cell::new(None) };
+    /// The tag the notes under the save button belong to.
+    static NOTES_FOR: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The last tag write seen, so the notes go once the tag is written anew.
+    static PROGRAM_SEEN: Cell<Option<f64>> = const { Cell::new(None) };
+    /// A tag without spool data whose form was opened once already.
+    static BLANK_OPENED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 #[wasm_bindgen(start)]
@@ -49,6 +55,7 @@ pub fn start() {
     let write = Closure::<dyn FnMut()>::new(|| spawn_local(write()));
     write_button().set_onclick(Some(write.as_ref().unchecked_ref()));
     write.forget();
+    form::on_click("gotag", || form::open_card(true));
     init_fast_write();
     form::start();
     settings::start();
@@ -83,6 +90,16 @@ async fn tick() -> Result<(), JsValue> {
     });
 
     let tag = text(&s, "tag_uid");
+    // Notes from saving belong to one tag and to what it held then
+    let program_seq = num(&get(&s, "last_program"), "seq");
+    let rewritten = PROGRAM_SEEN.replace(program_seq).is_some_and(|seen| program_seq != Some(seen));
+    if rewritten || NOTES_FOR.with_borrow(|t| t != &tag) {
+        NOTES_FOR.set(tag.clone());
+        if WRITE_FROM.get().is_none() && MEASURE_FOR.get().is_none() {
+            set_text("writenote", "");
+            set_text("spoolmannote", "");
+        }
+    }
     let sm = get(&s, "spoolman");
     // Spoolman's empty spool weight for a linked spool; it wins over the tag's
     let sm_empty = match text(&sm, "lookup").as_deref() {
@@ -196,9 +213,18 @@ async fn tick() -> Result<(), JsValue> {
         bar.style().set_property("background", "var(--accent)")?;
         set_text(
             "filamentnote",
-            if tag.is_some() { "Tag ohne OpenPrintTag-Daten." } else { "Keine Spule mit Tag erkannt." },
+            if tag.is_some() {
+                "Auf dem Tag stehen noch keine Spulendaten. Unter „Tag beschreiben“ eintragen."
+            } else {
+                "Keine Spule mit Tag erkannt."
+            },
         );
     }
+    // A tag without spool data needs writing first; saving a weight comes after that
+    let blank = tag.is_some() && !p.is_object();
+    el("gotag").set_hidden(!blank);
+    el("write").set_hidden(blank);
+    el("fastwritebox").set_hidden(blank);
     let spoolman_url = text(&get(&s, "settings"), "spoolman");
     let configured = get(&sm, "configured").as_bool() == Some(true);
     if configured && tag.is_some() {
@@ -227,8 +253,15 @@ async fn tick() -> Result<(), JsValue> {
     if let Some(from) = WRITE_FROM.get()
         && num(&last, "seq").unwrap_or(0.0) > from
     {
-        let note = write_note(text(&last, "result").as_deref(), num(&last, "remaining_g"));
-        set_text("writenote", &if configured { format!("Tag: {note}") } else { note });
+        let note = match text(&last, "result").as_deref() {
+            // Sent to Spoolman only, as asked: nothing to say about the tag
+            Some("skipped") => String::new(),
+            result => {
+                let note = write_note(result, num(&last, "remaining_g"));
+                if configured { format!("Tag: {note}") } else { note }
+            }
+        };
+        set_text("writenote", &note);
         WRITE_FROM.set(None);
         MEASURE_FOR.set(num(&last, "seq"));
     }
@@ -243,8 +276,18 @@ async fn tick() -> Result<(), JsValue> {
         }
     }
     let busy = WRITE_FROM.get().is_some() || MEASURE_FOR.get().is_some();
+    write_button().set_text_content(Some(if WRITABLE.get().is_none() && SPOOLMAN_READY.get() {
+        "An Spoolman senden"
+    } else {
+        "Gewicht speichern"
+    }));
     write_button().set_disabled(busy || form::busy() || (WRITABLE.get().is_none() && !SPOOLMAN_READY.get()));
     form::tick(&s, busy);
+    // After the form has the status, so it knows whether Spoolman is there
+    if blank && BLANK_OPENED.with_borrow(|t| t != &tag) {
+        BLANK_OPENED.set(tag.clone());
+        form::open_card(false);
+    }
     settings::tick(&s);
     update::tick(&s);
 
@@ -274,6 +317,7 @@ async fn tare() {
 }
 
 async fn write() {
+    let to_tag = WRITABLE.get().is_some();
     let question = match (WRITABLE.get(), SPOOLMAN_READY.get()) {
         (Some(f), true) => format!("{} g Filament auf den Tag schreiben und an Spoolman senden?", grams(Some(f))),
         (Some(f), false) => format!("{} g Filament auf den Tag schreiben?", grams(Some(f))),
@@ -298,7 +342,7 @@ async fn write() {
     let request = async {
         let s = fetch_json("/api/status", "GET").await?;
         WRITE_FROM.set(Some(num(&get(&s, "last_write"), "seq").unwrap_or(0.0)));
-        fetch_json("/api/write", "POST").await
+        post_json("/api/write", &format!(r#"{{"tag":{to_tag}}}"#)).await
     };
     if request.await.is_err() {
         set_text("writenote", "Keine Verbindung zur Station.");
@@ -432,8 +476,9 @@ fn write_note(result: Option<&str>, remaining: Option<f64>) -> String {
     match result {
         Some("written") => format!("Auf den Tag geschrieben: {} g übrig.", grams(remaining)),
         Some("no_reader") => "NFC-Leser nicht verfügbar.".into(),
-        Some("no_tag" | "tag_gone") => "Kein Tag auf der Waage.".into(),
-        Some("no_data") => "Tag ohne OpenPrintTag-Daten.".into(),
+        Some("no_tag") => "Kein Tag auf der Waage.".into(),
+        Some("tag_gone") => "Tag nicht gefunden, Spule ruhig hinlegen und noch einmal.".into(),
+        Some("no_data") => "Auf dem Tag stehen noch keine Spulendaten.".into(),
         Some("no_container") => "Leerspulengewicht unbekannt.".into(),
         Some("no_full") => "Vollgewicht unbekannt.".into(),
         Some("no_weight") => "Noch kein Gewicht gemessen.".into(),

@@ -194,6 +194,7 @@ h1 { font-family: var(--display); font-size: 18px; font-weight: 600; letter-spac
   user-select: none;
 }
 .check input { margin: 0; accent-color: var(--accent); }
+.check[hidden] { display: none; }
 button {
   font-family: var(--display);
   font-size: 13px;
@@ -402,8 +403,9 @@ code {
     </div>
     <div>
       <div class="actions">
-        <label class="check"><input type="checkbox" id="fastwrite"> ohne Nachfrage</label>
+        <label class="check" id="fastwritebox"><input type="checkbox" id="fastwrite"> ohne Nachfrage</label>
         <button id="write" class="primary" type="button" disabled>Gewicht speichern</button>
+        <button id="gotag" class="primary" type="button" hidden>Tag beschreiben</button>
       </div>
       <div class="note" id="writenote"></div>
       <div class="note" id="spoolmannote"></div>
