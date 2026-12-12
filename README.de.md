@@ -42,7 +42,7 @@ Vier steckbare M5Stack-Grove-Module, fünf supportfrei druckbare Gehäuseteile u
 | Teil | SKU | Aufgabe |
 |---|---|---|
 | AtomS3 Lite | `C124` | Controller (ESP32-S3) |
-| Mini Scales Unit | `U177` | 5-kg-Wägezelle + HX711 |
+| Mini Scales Unit | `U177` | 5-kg-Wägezelle (I²C) |
 | NFC Universal Unit | `U216` | ST25R3916, liest ISO-15693- / NFC-V-Tags |
 | Grove Hub 1→3 | `U006` | Verbindet die drei Module |
 
