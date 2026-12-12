@@ -1,6 +1,6 @@
 [package]
 name = "m5scales"
-version = "0.1.0"
+version = "1.0.0"
 description = "Driver for the M5Stack Unit Mini Scales (U177) over I2C (no_std, embedded-hal)"
 edition.workspace = true
 rust-version.workspace = true

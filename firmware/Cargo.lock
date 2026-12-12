@@ -1256,7 +1256,7 @@ dependencies = [
 
 [[package]]
 name = "espota"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sha2 0.10.9",
 ]
@@ -1273,7 +1273,7 @@ dependencies = [
 
 [[package]]
 name = "filagram-firmware"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "critical-section",
  "embassy-executor",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "m5scales"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "embedded-hal 1.0.0",
 ]
@@ -1698,7 +1698,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "openprinttag"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_norway",
@@ -2154,7 +2154,7 @@ dependencies = [
 
 [[package]]
 name = "st25r3916"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "embedded-hal 1.0.0",
 ]
