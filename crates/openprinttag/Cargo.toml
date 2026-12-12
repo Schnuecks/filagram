@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Reads OpenPrintTag NFC tag data (no_std, for the station firmware and host tools)"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

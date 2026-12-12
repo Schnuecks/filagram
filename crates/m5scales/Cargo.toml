@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Driver for the M5Stack Unit Mini Scales (U177) over I2C (no_std, embedded-hal)"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

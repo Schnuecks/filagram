@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Filagram einrichten</title>
+<title>Set up Filagram</title>
 <meta name="theme-color" content="#111315">
 <script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
 <style>
@@ -15,8 +15,13 @@
 body { margin: 0; font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--text); background: var(--bg);
   background-image: linear-gradient(rgba(255,255,255,.022) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.022) 1px, transparent 1px); background-size: 32px 32px; }
 main { max-width: 600px; margin: 0 auto; padding: 28px 16px; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .brand { display: flex; align-items: center; gap: 11px; font-family: var(--display); font-weight: 600; font-size: 15px; letter-spacing: .2em; }
 .brand i { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+.lang { font-family: var(--display); font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; background: var(--card); border: 1px solid var(--line); color: var(--muted); border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+.lang:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
 h1 { font-family: var(--display); font-weight: 600; font-size: 34px; line-height: 1.1; margin: 28px 0 8px; }
 .lead { color: var(--muted); margin: 0 0 24px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-bottom: 12px; }
@@ -33,30 +38,148 @@ esp-web-install-button button, .button { font-family: var(--display); font-weigh
 </head>
 <body>
 <main>
-  <div class="brand"><i></i>FILAGRAM</div>
-  <h1>Filagram einrichten</h1>
-  <p class="lead">Firmware aufspielen und WLAN eintragen, direkt aus dem Browser.</p>
+  <div class="top">
+    <div class="brand"><i></i>FILAGRAM</div>
+    <select id="lang" class="lang" aria-label="Language">
+      <option value="de">DE</option>
+      <option value="en" selected>EN</option>
+      <option value="es">ES</option>
+      <option value="fr">FR</option>
+      <option value="it">IT</option>
+      <option value="nl">NL</option>
+    </select>
+  </div>
+  <h1 data-i18n="title">Set up Filagram</h1>
+  <p class="lead" data-i18n="lead">Flash the firmware and enter your Wi-Fi credentials straight from the browser.</p>
 
   <div class="card">
     <ol>
-      <li>Die Station per USB-C an diesen Rechner anschließen.</li>
-      <li>Auf „Installieren“ klicken und den Anschluss der Station wählen (meist „USB JTAG/serial debug unit“).</li>
-      <li>Nach dem Aufspielen fragt die Seite nach WLAN-Name und Passwort. Die Station verbindet sich und zeigt einen Knopf, der ihre Seite öffnet.</li>
-      <li>Auf der Seite der Station unter „Einstellungen“ bei Bedarf die Spoolman-Adresse eintragen.</li>
+      <li data-i18n="s1">Connect the station to this computer with a USB-C cable.</li>
+      <li data-i18n="s2">Click “Install” and pick the station’s serial port (usually “USB JTAG/serial debug unit”).</li>
+      <li data-i18n="s3">After flashing, enter your Wi-Fi name and password. The station connects and shows a button to open its web page.</li>
+      <li data-i18n="s4">Open the station’s settings page to calibrate the scale and optionally add your Spoolman URL.</li>
     </ol>
   </div>
 
   <div class="card install">
     <esp-web-install-button manifest="manifest.json">
-      <button slot="activate" class="button">Installieren</button>
-      <span slot="unsupported">Dieser Browser kann nicht per USB mit der Station sprechen. Bitte Chrome, Edge oder Firefox ab Version 151 auf einem Rechner nehmen.</span>
-      <span slot="not-allowed">Die Seite muss über HTTPS oder von localhost geladen sein.</span>
+      <button slot="activate" class="button" data-i18n="install">Install</button>
+      <span slot="unsupported" data-i18n="unsupported">This browser cannot talk to the station over USB. Please use Chrome, Edge, or Firefox 151+ on a desktop computer.</span>
+      <span slot="not-allowed" data-i18n="notAllowed">This page must be loaded over HTTPS or from localhost.</span>
     </esp-web-install-button>
   </div>
 
   <div class="card foot">
-    Ist die Station schon eingerichtet, erkennt die Seite das und bietet ein Update an. Einstellungen und Nullpunkt bleiben dabei erhalten. Nur bei einer Neuinstallation mit Löschen sind sie weg.
+    <span data-i18n="foot">If the station is already set up, this page detects it and offers an update. Settings, zero point and calibration stay intact unless you choose to erase the device.</span>
+    · <a href="https://github.com/Schnuecks/filagram" data-i18n="docs">Documentation &amp; source</a>
   </div>
 </main>
+<script>
+const T = {
+  en: {
+    pageTitle: "Set up Filagram",
+    title: "Set up Filagram",
+    lead: "Flash the firmware and enter your Wi-Fi credentials straight from the browser.",
+    s1: "Connect the station to this computer with a USB-C cable.",
+    s2: "Click “Install” and pick the station’s serial port (usually “USB JTAG/serial debug unit”).",
+    s3: "After flashing, enter your Wi-Fi name and password. The station connects and shows a button to open its web page.",
+    s4: "Open the station’s settings page to calibrate the scale and optionally add your Spoolman URL.",
+    install: "Install",
+    unsupported: "This browser cannot talk to the station over USB. Please use Chrome, Edge, or Firefox 151+ on a desktop computer.",
+    notAllowed: "This page must be loaded over HTTPS or from localhost.",
+    foot: "If the station is already set up, this page detects it and offers an update. Settings, zero point and calibration stay intact unless you choose to erase the device.",
+    docs: "Documentation & source"
+  },
+  de: {
+    pageTitle: "Filagram einrichten",
+    title: "Filagram einrichten",
+    lead: "Firmware aufspielen und WLAN eintragen, direkt aus dem Browser.",
+    s1: "Die Station per USB-C an diesen Rechner anschließen.",
+    s2: "Auf „Installieren“ klicken und den Anschluss der Station wählen (meist „USB JTAG/serial debug unit“).",
+    s3: "Nach dem Aufspielen fragt die Seite nach WLAN-Name und Passwort. Die Station verbindet sich und zeigt einen Knopf, der ihre Seite öffnet.",
+    s4: "Auf der Seite der Station unter „Einstellungen“ die Waage kalibrieren und bei Bedarf die Spoolman-Adresse eintragen.",
+    install: "Installieren",
+    unsupported: "Dieser Browser kann nicht per USB mit der Station sprechen. Bitte Chrome, Edge oder Firefox ab Version 151 auf einem Rechner nehmen.",
+    notAllowed: "Die Seite muss über HTTPS oder von localhost geladen sein.",
+    foot: "Ist die Station schon eingerichtet, erkennt die Seite das und bietet ein Update an. Einstellungen, Nullpunkt und Kalibrierung bleiben erhalten, außer bei einer Neuinstallation mit Löschen.",
+    docs: "Dokumentation & Quellcode"
+  },
+  es: {
+    pageTitle: "Configurar Filagram",
+    title: "Configurar Filagram",
+    lead: "Instala el firmware y configura el Wi-Fi directamente desde el navegador.",
+    s1: "Conecta la estación a este ordenador con un cable USB-C.",
+    s2: "Pulsa «Instalar» y selecciona el puerto serie de la estación (normalmente «USB JTAG/serial debug unit»).",
+    s3: "Al terminar, introduce el nombre y la contraseña de tu Wi-Fi. La estación se conecta y muestra un botón para abrir su página.",
+    s4: "Abre «Ajustes» en la página de la estación para calibrar la báscula y añadir opcionalmente tu dirección de Spoolman.",
+    install: "Instalar",
+    unsupported: "Este navegador no puede comunicarse por USB con la estación. Usa Chrome, Edge o Firefox 151+ en un ordenador.",
+    notAllowed: "Esta página debe cargarse por HTTPS o desde localhost.",
+    foot: "Si la estación ya está configurada, esta página la detecta y ofrece una actualización. Los ajustes, el cero y la calibración se conservan salvo que elijas borrar el dispositivo.",
+    docs: "Documentación y código fuente"
+  },
+  fr: {
+    pageTitle: "Configurer Filagram",
+    title: "Configurer Filagram",
+    lead: "Installez le firmware et configurez le Wi-Fi directement depuis le navigateur.",
+    s1: "Branchez la station à cet ordinateur avec un câble USB-C.",
+    s2: "Cliquez sur « Installer » et choisissez le port série de la station (souvent « USB JTAG/serial debug unit »).",
+    s3: "Une fois l’installation terminée, saisissez votre nom de réseau Wi-Fi et son mot de passe. La station se connecte et affiche un bouton pour ouvrir sa page.",
+    s4: "Ouvrez « Paramètres » sur la page de la station pour calibrer la balance et indiquer Spoolman si besoin.",
+    install: "Installer",
+    unsupported: "Ce navigateur ne peut pas communiquer en USB avec la station. Utilisez Chrome, Edge ou Firefox 151+ sur ordinateur.",
+    notAllowed: "Cette page doit être chargée en HTTPS ou depuis localhost.",
+    foot: "Si la station est déjà configurée, cette page le détecte et propose une mise à jour. Les réglages, le zéro et la calibration sont conservés sauf si vous choisissez d’effacer l’appareil.",
+    docs: "Documentation et code source"
+  },
+  it: {
+    pageTitle: "Configura Filagram",
+    title: "Configura Filagram",
+    lead: "Installa il firmware e imposta il Wi-Fi direttamente dal browser.",
+    s1: "Collega la stazione a questo computer con un cavo USB-C.",
+    s2: "Clicca su «Installa» e scegli la porta seriale della stazione (di solito «USB JTAG/serial debug unit»).",
+    s3: "Al termine inserisci nome e password della rete Wi-Fi. La stazione si connette e mostra un pulsante per aprire la sua pagina.",
+    s4: "Apri «Impostazioni» sulla pagina della stazione per calibrare la bilancia e inserire eventualmente l’indirizzo di Spoolman.",
+    install: "Installa",
+    unsupported: "Questo browser non può comunicare via USB con la stazione. Usa Chrome, Edge o Firefox 151+ su computer.",
+    notAllowed: "Questa pagina deve essere aperta tramite HTTPS o da localhost.",
+    foot: "Se la stazione è già configurata, la pagina lo rileva e propone un aggiornamento. Impostazioni, zero e calibrazione restano salvati a meno che non scegli di cancellare il dispositivo.",
+    docs: "Documentazione e codice sorgente"
+  },
+  nl: {
+    pageTitle: "Filagram instellen",
+    title: "Filagram instellen",
+    lead: "Installeer de firmware en stel wifi in, rechtstreeks vanuit de browser.",
+    s1: "Sluit het station met een USB-C-kabel aan op deze computer.",
+    s2: "Klik op ‘Installeren’ en kies de seriële poort van het station (meestal ‘USB JTAG/serial debug unit’).",
+    s3: "Vul na het flashen je wifinaam en wachtwoord in. Het station maakt verbinding en toont een knop om zijn pagina te openen.",
+    s4: "Open ‘Instellingen’ op de pagina van het station om de weegschaal te kalibreren en optioneel je Spoolman-adres in te vullen.",
+    install: "Installeren",
+    unsupported: "Deze browser kan niet via USB met het station praten. Gebruik Chrome, Edge of Firefox 151+ op een computer.",
+    notAllowed: "Deze pagina moet via HTTPS of vanaf localhost worden geopend.",
+    foot: "Als het station al is ingesteld, herkent deze pagina dat en biedt een update aan. Instellingen, nulpunt en kalibratie blijven behouden, tenzij je kiest om het apparaat te wissen.",
+    docs: "Documentatie & broncode"
+  }
+};
+const sel = document.getElementById("lang");
+function applyLang(lang) {
+  const code = T[lang] ? lang : "en";
+  const dict = T[code];
+  document.documentElement.lang = code;
+  document.title = dict.pageTitle;
+  sel.value = code;
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const k = el.getAttribute("data-i18n");
+    if (dict[k]) el.textContent = dict[k];
+  });
+}
+sel.addEventListener("change", () => {
+  try { localStorage.setItem("filagram_lang", sel.value); } catch {}
+  applyLang(sel.value);
+});
+const saved = (() => { try { return localStorage.getItem("filagram_lang"); } catch { return null; } })();
+const primary = (navigator.language || "").toLowerCase().split(/[-_]/)[0];
+applyLang(T[saved] ? saved : (T[primary] ? primary : "en"));
+</script>
 </body>
 </html>

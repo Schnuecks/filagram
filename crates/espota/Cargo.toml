@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Checks for ESP32 app images and the OTA data entries of the ESP-IDF bootloader (no_std)"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

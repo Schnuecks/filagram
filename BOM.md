@@ -36,8 +36,8 @@ The U177, U216 and U006 each come with a Grove cable. These three cables are all
 | Qty | Part | Notes |
 |---|---|---|
 | 2 | ISO 7380 M3×10 button-head screw | Base floor to U177. Use M3×12 only if the station stands on rubber feet. |
-| 2 | ISO 7380 M3×8 button-head screw | Weighing plate to U177 |
-| 4 | M3 hex nut | Included with the U177 |
+| 2 (diagonal) or 4 | ISO 7380 M3×8 button-head screw | Weighing plate to U177 |
+| 4 (or 6) | M3 hex nut | 4 are included with the U177 (enough for 2 base + 2 diagonal plate screws); add 2 extra if using all 4 plate screws |
 | 4 | Self-adhesive rubber feet, Ø 10 mm or less | Optional, recommended. The base has 4 recesses for them. |
 
 Any hardware store or online marketplace sells these. An **ISO 7380 M3 button-head screw assortment** is the easiest option: it contains M3×8, M3×10 and M3×12.
@@ -69,3 +69,5 @@ OpenPrintTag NFC tags (ISO 15693 / NFC-V). Spools that already carry an OpenPrin
 * Amazon and similar marketplaces: check that the seller offers the original M5Stack part.
 
 **Rough total:** about 30 € for the electronics from the M5Stack store before shipping, or about 35 – 50 € from EU resellers. Add a few euros for screws, feet and filament.
+
+Once you have the parts, continue with [PRINTING.md](PRINTING.md) and [ASSEMBLY.md](ASSEMBLY.md).

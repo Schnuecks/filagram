@@ -7,6 +7,7 @@
 //! WebAssembly and puts it next to the page in `firmware/web/`.
 
 mod form;
+mod i18n;
 mod pick;
 mod settings;
 mod update;
@@ -49,6 +50,9 @@ thread_local! {
 
 #[wasm_bindgen(start)]
 pub fn start() {
+    i18n::init(|| {
+        form::on_lang_change();
+    });
     let tare = Closure::<dyn FnMut()>::new(|| spawn_local(tare()));
     button().set_onclick(Some(tare.as_ref().unchecked_ref()));
     tare.forget();
@@ -63,7 +67,7 @@ pub fn start() {
     spawn_local(async {
         loop {
             if tick().await.is_err() {
-                set_text("foot", "Keine Verbindung zur Station.");
+                set_text("foot", i18n::pick(i18n::NO_CONNECTION));
             }
             sleep(POLL_MS).await;
         }
@@ -78,13 +82,13 @@ async fn tick() -> Result<(), JsValue> {
     let settled = get(&s, "settled").as_bool() == Some(true);
     el("spread").set_inner_html(&match (weight, num(&s, "spread_g")) {
         (Some(_), Some(spread)) if settled => {
-            format!(r#"<span class="dot ok"></span>ruhig (Streuung {spread:.1} g)"#)
+            format!(r#"<span class="dot ok"></span>{}"#, i18n::fmt1(i18n::SPREAD_STEADY, &format!("{spread:.1}")))
         }
         (Some(_), Some(spread)) if spread <= WRITE_STEADY_G => {
-            format!(r#"<span class="dot wait"></span>wird ruhig … (Streuung {spread:.1} g)"#)
+            format!(r#"<span class="dot wait"></span>{}"#, i18n::fmt1(i18n::SPREAD_SETTLING, &format!("{spread:.1}")))
         }
         (Some(_), Some(spread)) => {
-            format!(r#"<span class="dot wait"></span>schwingt … (Streuung {spread:.1} g)"#)
+            format!(r#"<span class="dot wait"></span>{}"#, i18n::fmt1(i18n::SPREAD_MOVING, &format!("{spread:.1}")))
         }
         _ => String::new(),
     });
@@ -106,7 +110,10 @@ async fn tick() -> Result<(), JsValue> {
         Some("linked") => num(&sm, "empty_g"),
         _ => None,
     };
-    let mut rows = row("Tag", Some(tag.as_deref().map(esc).unwrap_or_else(|| "kein Tag".into())));
+    let mut rows = row(
+        i18n::pick(i18n::ROW_TAG),
+        Some(tag.as_deref().map(esc).unwrap_or_else(|| i18n::pick(i18n::NO_TAG_VAL).into())),
+    );
     let p = get(&s, "spool");
     if p.is_object() {
         let raw_color = text(&p, "color");
@@ -115,32 +122,34 @@ async fn tick() -> Result<(), JsValue> {
             .as_deref()
             .map(|c| format!(r#"<span class="swatch" style="background:{}"></span>{}"#, esc(prefix(c, 7)), esc(c)));
         let source = match text(&p, "container_source").as_deref() {
-            Some("tag") => "vom Tag",
-            Some("table") => "aus Leerspulen-Tabelle",
-            _ => "unbekannt",
+            Some("tag") => i18n::pick(i18n::SRC_TAG),
+            Some("table") => i18n::pick(i18n::SRC_TABLE),
+            _ => i18n::pick(i18n::UNKNOWN),
         };
         let container = num(&p, "container_g");
         let range = get(&p, "container_range_g");
         let spread = match (num(&range, "0"), num(&range, "1")) {
-            (Some(low), Some(high)) if low != high => format!(", Spanne {}–{} g", grams(Some(low)), grams(Some(high))),
+            (Some(low), Some(high)) if low != high => {
+                i18n::fmt2(i18n::RANGE_FMT, &grams(Some(low)), &grams(Some(high)))
+            }
             _ => String::new(),
         };
         let full = num(&p, "full_g");
         let material_type = text(&p, "material_type");
         let tag_remaining = num(&p, "tag_remaining_g");
-        rows += &row("Hersteller", text(&p, "brand").map(|v| esc(&v)));
-        rows += &row("Material", text(&p, "material_name").map(|v| esc(&v)));
-        rows += &row("Typ", material_type.as_deref().map(esc));
-        rows += &row("Farbe", color);
+        rows += &row(i18n::pick(i18n::ROW_BRAND), text(&p, "brand").map(|v| esc(&v)));
+        rows += &row(i18n::pick(i18n::ROW_MATERIAL), text(&p, "material_name").map(|v| esc(&v)));
+        rows += &row(i18n::pick(i18n::ROW_TYPE), material_type.as_deref().map(esc));
+        rows += &row(i18n::pick(i18n::ROW_COLOR), color);
         rows += &row(
-            "Leerspule",
+            i18n::pick(i18n::ROW_EMPTY),
             Some(match container {
                 Some(c) => format!("{} g ({source}{spread})", grams(Some(c))),
-                None => "unbekannt".into(),
+                None => i18n::pick(i18n::UNKNOWN).into(),
             }),
         );
-        rows += &row("Voll", full.map(|v| format!("{} g", grams(Some(v)))));
-        rows += &row("Laut Tag übrig", tag_remaining.map(|v| format!("{} g", grams(Some(v)))));
+        rows += &row(i18n::pick(i18n::ROW_FULL), full.map(|v| format!("{} g", grams(Some(v)))));
+        rows += &row(i18n::pick(i18n::ROW_TAG_REM), tag_remaining.map(|v| format!("{} g", grams(Some(v)))));
 
         // The tag's empty spool differs from Spoolman's: the tag holds older data
         let stale = matches!((sm_empty, container), (Some(e), Some(c)) if (e - c).abs() >= 1.0);
@@ -148,10 +157,8 @@ async fn tick() -> Result<(), JsValue> {
         set_text(
             "emptynote",
             &match (sm_empty, container) {
-                (Some(e), Some(c)) if stale => {
-                    format!("Leerspule {} g aus Spoolman · Tag sagt {} g", grams(Some(e)), grams(Some(c)))
-                }
-                (Some(e), _) => format!("Leerspule {} g aus Spoolman", grams(Some(e))),
+                (Some(e), Some(c)) if stale => i18n::fmt2(i18n::EMPTY_SM_STALE, &grams(Some(e)), &grams(Some(c))),
+                (Some(e), _) => i18n::fmt1(i18n::EMPTY_SM, &grams(Some(e))),
                 // Without Spoolman the table below names the empty spool
                 (None, _) => String::new(),
             },
@@ -176,7 +183,7 @@ async fn tick() -> Result<(), JsValue> {
         match (filament, tag_remaining) {
             _ if stale => {
                 delta_el.set_class_name("badge warn");
-                delta_el.set_text_content(Some("Tag veraltet"));
+                delta_el.set_text_content(Some(i18n::pick(i18n::BADGE_STALE)));
                 delta_el.set_hidden(false);
             }
             (Some(f), Some(tr)) if f >= -20.0 => {
@@ -195,10 +202,10 @@ async fn tick() -> Result<(), JsValue> {
         set_text(
             "filamentnote",
             &match (filament, full) {
-                (None, _) => "Leerspulengewicht unbekannt.".into(),
-                (Some(f), _) if f < -20.0 => "Die Waage zeigt weniger als die leere Spule.".into(),
+                (None, _) => i18n::pick(i18n::NOTE_NO_CONTAINER).into(),
+                (Some(f), _) if f < -20.0 => i18n::pick(i18n::NOTE_BELOW_CONTAINER).into(),
                 (Some(_), Some(full)) if full != 0.0 => {
-                    format!("{} % von {} g{meter_suffix}", grams(Some(percent)), grams(Some(full)))
+                    i18n::fmt3(i18n::NOTE_PCT_OF, &grams(Some(percent)), &grams(Some(full)), &meter_suffix)
                 }
                 (Some(_), _) => meters.map(|m| format!("~{} m", grams(Some(m)))).unwrap_or_default(),
             },
@@ -213,11 +220,7 @@ async fn tick() -> Result<(), JsValue> {
         bar.style().set_property("background", "var(--accent)")?;
         set_text(
             "filamentnote",
-            if tag.is_some() {
-                "Auf dem Tag stehen noch keine Spulendaten. Unter „Tag beschreiben“ eintragen."
-            } else {
-                "Keine Spule mit Tag erkannt."
-            },
+            if tag.is_some() { i18n::pick(i18n::NOTE_BLANK_TAG) } else { i18n::pick(i18n::NOTE_NO_SPOOL) },
         );
     }
     // A tag without spool data needs writing first; saving a weight comes after that
@@ -241,10 +244,7 @@ async fn tick() -> Result<(), JsValue> {
         && at >= from
     {
         let stored = get(&last, "stored").as_bool() == Some(true);
-        set_text(
-            "tarenote",
-            if stored { "Nullpunkt gesetzt und gespeichert." } else { "Nullpunkt gesetzt, aber nicht gespeichert." },
-        );
+        set_text("tarenote", if stored { i18n::pick(i18n::TARE_OK) } else { i18n::pick(i18n::TARE_NOT_STORED) });
         button().set_disabled(false);
         TARE_FROM.set(None);
     }
@@ -258,7 +258,7 @@ async fn tick() -> Result<(), JsValue> {
             Some("skipped") => String::new(),
             result => {
                 let note = write_note(result, num(&last, "remaining_g"));
-                if configured { format!("Tag: {note}") } else { note }
+                if configured { format!("{}: {note}", i18n::pick(i18n::ROW_TAG)) } else { note }
             }
         };
         set_text("writenote", &note);
@@ -277,9 +277,9 @@ async fn tick() -> Result<(), JsValue> {
     }
     let busy = WRITE_FROM.get().is_some() || MEASURE_FOR.get().is_some();
     write_button().set_text_content(Some(if WRITABLE.get().is_none() && SPOOLMAN_READY.get() {
-        "An Spoolman senden"
+        i18n::pick(i18n::SEND_SPOOLMAN)
     } else {
-        "Gewicht speichern"
+        i18n::pick(i18n::SAVE_WEIGHT)
     }));
     write_button().set_disabled(busy || form::busy() || (WRITABLE.get().is_none() && !SPOOLMAN_READY.get()));
     form::tick(&s, busy);
@@ -293,24 +293,31 @@ async fn tick() -> Result<(), JsValue> {
 
     let ready = get(&s, "nfc_ready").as_bool() == Some(true);
     let minutes = (num(&s, "uptime_s").unwrap_or(0.0) / 60.0).floor();
-    set_text("foot", &format!("NFC {} · Laufzeit {minutes} min", if ready { "bereit" } else { "nicht verfügbar" }));
+    set_text(
+        "foot",
+        &i18n::fmt2(
+            i18n::FOOT_STATUS,
+            if ready { i18n::pick(i18n::NFC_READY) } else { i18n::pick(i18n::NFC_UNAVAIL) },
+            &format!("{minutes}"),
+        ),
+    );
     Ok(())
 }
 
 async fn tare() {
     let window = web_sys::window().unwrap();
-    if !window.confirm_with_message("Teller leer? Das aktuelle Gewicht wird zum Nullpunkt.").unwrap_or(false) {
+    if !window.confirm_with_message(i18n::pick(i18n::TARE_CONFIRM)).unwrap_or(false) {
         return;
     }
     button().set_disabled(true);
-    set_text("tarenote", "Nullpunkt wird gesetzt …");
+    set_text("tarenote", i18n::pick(i18n::TARE_BUSY));
     let request = async {
         let s = fetch_json("/api/status", "GET").await?;
         TARE_FROM.set(num(&s, "uptime_s"));
         fetch_json("/api/tare", "POST").await
     };
     if request.await.is_err() {
-        set_text("tarenote", "Keine Verbindung zur Station.");
+        set_text("tarenote", i18n::pick(i18n::NO_CONNECTION));
         button().set_disabled(false);
         TARE_FROM.set(None);
     }
@@ -319,9 +326,9 @@ async fn tare() {
 async fn write() {
     let to_tag = WRITABLE.get().is_some();
     let question = match (WRITABLE.get(), SPOOLMAN_READY.get()) {
-        (Some(f), true) => format!("{} g Filament auf den Tag schreiben und an Spoolman senden?", grams(Some(f))),
-        (Some(f), false) => format!("{} g Filament auf den Tag schreiben?", grams(Some(f))),
-        (None, true) => "Gewicht an Spoolman senden?".into(),
+        (Some(f), true) => i18n::fmt1(i18n::WRITE_CONFIRM_BOTH, &grams(Some(f))),
+        (Some(f), false) => i18n::fmt1(i18n::WRITE_CONFIRM_TAG, &grams(Some(f))),
+        (None, true) => i18n::pick(i18n::WRITE_CONFIRM_SM).into(),
         (None, false) => return,
     };
     if !fast_write_enabled() {
@@ -338,14 +345,14 @@ async fn write() {
         write_button().set_disabled(false);
         return;
     }
-    set_text("writenote", "Wird gespeichert … Spule nicht bewegen.");
+    set_text("writenote", i18n::pick(i18n::WRITE_BUSY));
     let request = async {
         let s = fetch_json("/api/status", "GET").await?;
         WRITE_FROM.set(Some(num(&get(&s, "last_write"), "seq").unwrap_or(0.0)));
         post_json("/api/write", &format!(r#"{{"tag":{to_tag}}}"#)).await
     };
     if request.await.is_err() {
-        set_text("writenote", "Keine Verbindung zur Station.");
+        set_text("writenote", i18n::pick(i18n::NO_CONNECTION));
         WRITE_FROM.set(None);
     }
 }
@@ -354,15 +361,15 @@ async fn write() {
 fn lookup_text(lookup: Option<&str>, spool_id: Option<f64>, spoolman_url: Option<&str>) -> String {
     match (lookup, spool_id) {
         (Some("linked"), Some(id)) => spoolman_link(spoolman_url, id),
-        (Some("unlinked"), _) => "Tag keiner Spule zugeordnet; unter „Tag beschreiben“ eine Spule wählen".into(),
-        (Some("pending"), _) => "wird abgefragt …".into(),
-        (Some("failed"), _) => "nicht erreichbar".into(),
+        (Some("unlinked"), _) => i18n::pick(i18n::SM_UNLINKED).into(),
+        (Some("pending"), _) => i18n::pick(i18n::SM_PENDING).into(),
+        (Some("failed"), _) => i18n::pick(i18n::SM_FAILED).into(),
         _ => "–".into(),
     }
 }
 
 fn spoolman_link(base_url: Option<&str>, id: f64) -> String {
-    let label = format!("Spule #{id:.0}");
+    let label = i18n::fmt1(i18n::SPOOL_NUM, &format!("{id:.0}"));
     let Some(base) = base_url.map(str::trim).filter(|u| u.starts_with("http://") || u.starts_with("https://")) else {
         return label;
     };
@@ -419,11 +426,11 @@ fn remaining_meters(
 fn tag_delta(filament_g: f64, tag_remaining_g: f64) -> (&'static str, String) {
     let diff = round(filament_g.max(0.0)) - round(tag_remaining_g.max(0.0));
     if diff.abs() <= 5.0 {
-        ("badge ok", "Tag aktuell ✓".into())
+        ("badge ok", i18n::pick(i18n::BADGE_OK).into())
     } else if diff < 0.0 {
-        ("badge warn", format!("−{} g seit Tag-Stand", (-diff) as i64))
+        ("badge warn", i18n::fmt1(i18n::BADGE_MINUS, &format!("{}", (-diff) as i64)))
     } else {
-        ("badge warn", format!("+{} g über Tag-Stand", diff as i64))
+        ("badge warn", i18n::fmt1(i18n::BADGE_PLUS, &format!("{}", diff as i64)))
     }
 }
 
@@ -455,18 +462,18 @@ pub(crate) fn storage_set(key: &str, value: &str) {
 fn measure_note(result: Option<&str>, remaining: Option<f64>) -> String {
     match result {
         Some("measured") => match remaining {
-            Some(r) => format!("Spoolman: {} g übrig.", grams(Some(r))),
-            None => "Spoolman: Gewicht übernommen.".into(),
+            Some(r) => i18n::fmt1(i18n::MEAS_REM, &grams(Some(r))),
+            None => i18n::pick(i18n::MEAS_OK).into(),
         },
-        Some("pending") => "Spoolman: wird gesendet …".into(),
-        Some("not_linked") => "Spoolman: Tag mit keiner Spule verknüpft.".into(),
-        Some("no_tag") => "Spoolman: kein Tag auf der Waage.".into(),
-        Some("no_weight") => "Spoolman: noch kein Gewicht gemessen.".into(),
-        Some("unsteady") => "Spoolman: Gewicht nicht ruhig, nicht gesendet.".into(),
-        Some("offline") => "Spoolman: Station ohne Netz.".into(),
-        Some("unreachable") => "Spoolman: nicht erreichbar.".into(),
-        Some("http_error") => "Spoolman: hat das Gewicht abgelehnt.".into(),
-        Some(other) => format!("Spoolman: nicht gesendet ({other})."),
+        Some("pending") => i18n::pick(i18n::MEAS_PENDING).into(),
+        Some("not_linked") => i18n::pick(i18n::MEAS_NOT_LINKED).into(),
+        Some("no_tag") => i18n::pick(i18n::MEAS_NO_TAG).into(),
+        Some("no_weight") => i18n::pick(i18n::MEAS_NO_WEIGHT).into(),
+        Some("unsteady") => i18n::pick(i18n::MEAS_UNSTEADY).into(),
+        Some("offline") => i18n::pick(i18n::MEAS_OFFLINE).into(),
+        Some("unreachable") => i18n::pick(i18n::MEAS_UNREACHABLE).into(),
+        Some("http_error") => i18n::pick(i18n::MEAS_HTTP_ERR).into(),
+        Some(other) => i18n::fmt1(i18n::MEAS_OTHER, other),
         None => String::new(),
     }
 }
@@ -474,23 +481,23 @@ fn measure_note(result: Option<&str>, remaining: Option<f64>) -> String {
 /// What the station answered to a write, in words.
 fn write_note(result: Option<&str>, remaining: Option<f64>) -> String {
     match result {
-        Some("written") => format!("Auf den Tag geschrieben: {} g übrig.", grams(remaining)),
-        Some("no_reader") => "NFC-Leser nicht verfügbar.".into(),
-        Some("no_tag") => "Kein Tag auf der Waage.".into(),
-        Some("tag_gone") => "Tag nicht gefunden, Spule ruhig hinlegen und noch einmal.".into(),
-        Some("no_data") => "Auf dem Tag stehen noch keine Spulendaten.".into(),
-        Some("no_container") => "Leerspulengewicht unbekannt.".into(),
-        Some("no_full") => "Vollgewicht unbekannt.".into(),
-        Some("no_weight") => "Noch kein Gewicht gemessen.".into(),
-        Some("unsteady") => "Gewicht nicht ruhig, bitte noch einmal.".into(),
-        Some("below_container") => "Die Waage zeigt weniger als die leere Spule.".into(),
-        Some("no_aux") => "Der Tag hat keinen Bereich für das Restgewicht.".into(),
-        Some("aux_full") => "Der Bereich für das Restgewicht auf dem Tag ist voll.".into(),
-        Some("read_failed") => "Tag konnte nicht gelesen werden.".into(),
-        Some("write_failed") => "Schreiben fehlgeschlagen, Spule ruhig liegen lassen und noch einmal.".into(),
-        Some("verify_failed") => "Prüfen nach dem Schreiben fehlgeschlagen, bitte noch einmal.".into(),
-        Some(other) => format!("Nicht geschrieben ({other})."),
-        None => "Nicht geschrieben.".into(),
+        Some("written") => i18n::fmt1(i18n::W_WRITTEN, &grams(remaining)),
+        Some("no_reader") => i18n::pick(i18n::W_NO_READER).into(),
+        Some("no_tag") => i18n::pick(i18n::W_NO_TAG).into(),
+        Some("tag_gone") => i18n::pick(i18n::W_TAG_GONE).into(),
+        Some("no_data") => i18n::pick(i18n::W_NO_DATA).into(),
+        Some("no_container") => i18n::pick(i18n::NOTE_NO_CONTAINER).into(),
+        Some("no_full") => i18n::pick(i18n::W_NO_FULL).into(),
+        Some("no_weight") => i18n::pick(i18n::W_NO_WEIGHT).into(),
+        Some("unsteady") => i18n::pick(i18n::W_UNSTEADY).into(),
+        Some("below_container") => i18n::pick(i18n::NOTE_BELOW_CONTAINER).into(),
+        Some("no_aux") => i18n::pick(i18n::W_NO_AUX).into(),
+        Some("aux_full") => i18n::pick(i18n::W_AUX_FULL).into(),
+        Some("read_failed") => i18n::pick(i18n::W_READ_FAILED).into(),
+        Some("write_failed") => i18n::pick(i18n::W_WRITE_FAILED).into(),
+        Some("verify_failed") => i18n::pick(i18n::W_VERIFY_FAILED).into(),
+        Some(other) => i18n::fmt1(i18n::W_OTHER, other),
+        None => i18n::pick(i18n::W_NONE).into(),
     }
 }
 
@@ -591,11 +598,11 @@ pub(crate) async fn wait_settled(note: &str) -> Option<JsValue> {
             return Some(s);
         }
         if i == 0 {
-            set_text(note, "Warte, bis die Waage ruhig ist … Spule nicht berühren.");
+            set_text(note, i18n::pick(i18n::WAIT_SETTLE));
         }
         sleep(500).await;
     }
-    set_text(note, "Die Waage wurde nicht ruhig. Liegt die Hand noch an der Spule?");
+    set_text(note, i18n::pick(i18n::NOT_SETTLED));
     None
 }
 
@@ -669,19 +676,26 @@ mod tests {
         assert!((pmma - 290.7).abs() < 1.0, "expected ~291 m, got {pmma}");
         assert!(remaining_meters(500.0, None, None, None).is_none());
 
+        i18n::set_lang(i18n::Lang::De);
         assert_eq!(tag_delta(818.0, 815.0), ("badge ok", "Tag aktuell ✓".into()));
         assert_eq!(tag_delta(818.0, 1000.0), ("badge warn", "−182 g seit Tag-Stand".into()));
         assert_eq!(tag_delta(900.0, 850.0), ("badge warn", "+50 g über Tag-Stand".into()));
+
+        i18n::set_lang(i18n::Lang::En);
+        assert_eq!(tag_delta(818.0, 815.0), ("badge ok", "Tag up to date ✓".into()));
     }
 
     #[test]
     fn spoolman_links_and_colors() {
+        i18n::set_lang(i18n::Lang::De);
         assert_eq!(
             spoolman_link(Some("http://192.168.1.10:7912/"), 42.0),
             r#"<a href="http://192.168.1.10:7912/spool/show/42" target="_blank" rel="noopener">Spule #42 ↗</a>"#
         );
         assert_eq!(spoolman_link(Some("javascript:alert(1)"), 7.0), "Spule #7");
         assert_eq!(spoolman_link(None, 7.0), "Spule #7");
+        i18n::set_lang(i18n::Lang::En);
+        assert_eq!(spoolman_link(None, 7.0), "Spool #7");
         assert_eq!(valid_hex_color("#271616ff"), Some("#271616"));
         assert_eq!(valid_hex_color("red"), None);
     }

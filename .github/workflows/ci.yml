@@ -1,9 +1,6 @@
 name: CI
 
-# Formatting, lints and tests on every push and pull request, plus a build of the library
-# for a bare-metal target to keep it no_std. All jobs run on the self-hosted runner on the
-# root server (label "hessis", its own Docker daemon via dind), so the private repository
-# uses no Actions minutes.
+# Formatting, lints, tests, firmware image, 3D models and release packaging.
 
 on:
   push:
@@ -20,9 +17,10 @@ concurrency:
 
 jobs:
   changes:
-    # Only docs changed (Markdown, docs/, licence, issue templates)? Then the test steps are
-    # skipped; GitHub counts skipped required checks as passed. Tags always run everything.
-    runs-on: [self-hosted, hessis]
+    # Only docs/meta changed (Markdown, docs/, licence, issue templates, funding, dependabot)?
+    # Then the code build steps are skipped; GitHub counts skipped required checks as passed.
+    # Tags always run everything.
+    runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
       hardware: ${{ steps.diff.outputs.hardware }}
@@ -37,7 +35,7 @@ jobs:
           code=true
           hardware=true
           if [ "$GITHUB_REF_TYPE" != tag ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            git diff --name-only "$BASE" HEAD | grep -qvE '\.md$|^docs/|^LICENSE$|^\.github/ISSUE_TEMPLATE/' || code=false
+            git diff --name-only "$BASE" HEAD | grep -qvE '\.md$|^docs/|^LICENSE$|^\.github/ISSUE_TEMPLATE/|^\.github/FUNDING\.yml$|^\.github/dependabot\.yml$' || code=false
             git diff --name-only "$BASE" HEAD | grep -qE '^hardware/|^\.github/workflows/ci\.yml$' || hardware=false
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
@@ -46,16 +44,9 @@ jobs:
   test:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: [self-hosted, hessis]
-    # Registry and build output live in volumes of the runner's Docker daemon, outside the
-    # workspace: the container runs as root and the next checkout would fail otherwise.
+    runs-on: ubuntu-latest
     container:
       image: rust:1
-      volumes:
-        - spoolstation-ci-registry:/usr/local/cargo/registry
-        - spoolstation-ci-target:/cargo-target
-    env:
-      CARGO_TARGET_DIR: /cargo-target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustup component add rustfmt clippy
@@ -74,27 +65,19 @@ jobs:
           name: web-assets
           path: firmware/web
           retention-days: 1
-      # This job runs as root; hand the workspace back for the next checkout as the runner user
-      - if: always()
-        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   firmware:
     needs: [changes, test]
     if: needs.changes.outputs.code == 'true'
-    runs-on: [self-hosted, hessis]
-    # The Xtensa toolchain of the ESP32-S3 comes with this image. It runs as root like the
-    # test job and keeps its output outside the workspace, for the same reason.
+    runs-on: ubuntu-latest
+    # The Xtensa toolchain of the ESP32-S3 comes with this image.
     container:
       image: espressif/idf-rust:esp32s3_1.95.0.0
       options: --user root
-      volumes:
-        - spoolstation-ci-fw-registry:/home/esp/.cargo/registry
-        - spoolstation-ci-fw-target:/cargo-target
     env:
       HOME: /home/esp
       RUSTUP_HOME: /home/esp/.rustup
       CARGO_HOME: /home/esp/.cargo
-      CARGO_TARGET_DIR: /cargo-target
       # The commit the version names: for a pull request the branch, not the merge commit
       # that is built and exists nowhere else
       SPOOL_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -122,13 +105,13 @@ jobs:
         run: |
           /home/esp/.cargo/bin/espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 8mb \
             --partition-table partitions.csv \
-            /cargo-target/xtensa-esp32s3-none-elf/release/filagram "$GITHUB_WORKSPACE/filagram-esp32s3.bin"
+            target/xtensa-esp32s3-none-elf/release/filagram "$GITHUB_WORKSPACE/filagram-esp32s3.bin"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: filagram-esp32s3
           path: filagram-esp32s3.bin
           retention-days: 14
-      # The install page with ESP Web Tools: the image in three parts, so an update through
+      # The install page with ESP Web Tools: the image in parts, so an update through
       # the browser leaves the nvs partition with the zero and the settings alone
       - name: Create install page
         working-directory: .
@@ -145,16 +128,11 @@ jobs:
           name: filagram-installer
           path: installer
           retention-days: 14
-      - if: always()
-        run: rm -rf "$GITHUB_WORKSPACE/filagram-esp32s3.bin" "$GITHUB_WORKSPACE/installer"
-      # This job runs as root; hand the workspace back for the next checkout as the runner user
-      - if: always()
-        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   models:
     needs: changes
     if: needs.changes.outputs.hardware == 'true'
-    runs-on: [self-hosted, hessis]
+    runs-on: ubuntu-latest
     container:
       image: openscad/openscad:2021.01
     steps:
@@ -184,19 +162,12 @@ jobs:
           name: station-models
           path: models
           retention-days: 14
-      - if: always()
-        run: rm -rf models
-      # This job runs as root; hand the workspace back for the next checkout as the runner user
-      - if: always()
-        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   projects:
     # Ready-to-slice Bambu Studio / OrcaSlicer project with the per-part settings
     # from PRINTING.md, built from the rendered STL files
     needs: models
-    runs-on: [self-hosted, hessis]
-    container:
-      image: python:3-alpine
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/download-artifact@v7
@@ -209,24 +180,16 @@ jobs:
           name: print-projects
           path: projects
           retention-days: 14
-      - if: always()
-        run: rm -rf models projects
-      # This job runs as root; hand the workspace back for the next checkout as the runner user
-      - if: always()
-        run: chown -R "$(stat -c %u:%g "$RUNNER_TEMP")" "$GITHUB_WORKSPACE"
 
   release:
     # On a version tag: publish the flash image and the printable parts as a GitHub release,
     # so builders download ready STL files instead of installing OpenSCAD
     needs: [firmware, models, projects]
     if: github.ref_type == 'tag'
-    runs-on: [self-hosted, hessis]
-    container:
-      image: alpine:3
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - run: apk add --no-cache github-cli
       - uses: actions/download-artifact@v7
         with:
           name: filagram-esp32s3
@@ -247,5 +210,26 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "Filagram ${GITHUB_REF_NAME#v}" --generate-notes release/*
-      - if: always()
-        run: rm -rf release
+
+  pages:
+    # On a version tag: publish the browser installer (ESP Web Tools + latest firmware) to GitHub Pages
+    needs: [firmware]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: filagram-installer
+          path: installer
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: installer
+      - id: deployment
+        uses: actions/deploy-pages@v4

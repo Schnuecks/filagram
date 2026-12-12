@@ -6,6 +6,8 @@ exclude = ["firmware"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.88"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/Schnuecks/filagram"
 publish = false
 
 # The web page goes to the station's flash: small over fast
