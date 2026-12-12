@@ -359,12 +359,28 @@ pub fn apply_dom() {
                 "Firmware-update",
             ],
         ),
-        ("i_lbl_file", ["Datei", "File", "Archivo", "Fichier", "File", "Bestand"]),
+        (
+            "i_lbl_file",
+            ["Manuelle Datei", "Manual file", "Archivo manual", "Fichier manuel", "File manuale", "Handmatig bestand"],
+        ),
         ("u_upload", ["Aufspielen", "Upload", "Subir", "Téléverser", "Carica", "Uploaden"]),
     ];
     for (id, arr) in more_texts {
         set_text(id, pick(arr));
     }
+    set_text("i_lbl_online", pick(["Online", "Online", "En línea", "En ligne", "Online", "Online"]));
+    set_text(
+        "u_check",
+        pick([
+            "Nach Update suchen",
+            "Check for update",
+            "Buscar actualización",
+            "Vérifier les mises à jour",
+            "Cerca aggiornamenti",
+            "Zoek updates",
+        ]),
+    );
+    set_text("u_install", pick(["Installieren", "Install", "Instalar", "Installer", "Installa", "Installeren"]));
     set_text(
         "i_lbl_confirm",
         pick(["Bestätigung", "Confirmation", "Confirmación", "Confirmation", "Conferma", "Bevestiging"]),
@@ -387,13 +403,21 @@ pub fn apply_dom() {
         r#"Solo se usi <a href="https://github.com/Donkie/Spoolman" target="_blank" rel="noopener">Spoolman</a>. Senza indirizzo la stazione lavora da sola e i dati restano sul tag."#,
         r#"Alleen als je <a href="https://github.com/Donkie/Spoolman" target="_blank" rel="noopener">Spoolman</a> gebruikt. Zonder adres werkt het station zelfstandig en blijft alles op de tag."#,
     ]));
+    el("i_online_hint").set_inner_html(pick([
+        "Prüft nur auf Klick. Lädt direkt von <code>schnuecks.github.io/filagram</code>; Einstellungen, Nullpunkt und Kalibrierung bleiben erhalten.",
+        "Only checks when you click. Downloads directly from <code>schnuecks.github.io/filagram</code>; settings, zero point and calibration are preserved.",
+        "Solo comprueba al pulsar. Descarga directamente desde <code>schnuecks.github.io/filagram</code>; se conservan ajustes, cero y calibración.",
+        "Vérifie uniquement sur clic. Télécharge directement depuis <code>schnuecks.github.io/filagram</code> ; réglages, zéro et calibration sont conservés.",
+        "Controlla solo al clic. Scarica direttamente da <code>schnuecks.github.io/filagram</code>; impostazioni, zero e calibrazione restano salvati.",
+        "Controleert alleen bij klikken. Downloadt direct vanaf <code>schnuecks.github.io/filagram</code>; instellingen, nulpunt en kalibratie blijven behouden.",
+    ]));
     el("i_ota_hint").set_inner_html(pick([
-        r#"Die Datei <code>filagram-app.bin</code> aus dem <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">neuesten Release</a>. Einstellungen, Nullpunkt und Kalibrierung bleiben erhalten."#,
-        r#"The <code>filagram-app.bin</code> file from the <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">latest release</a>. Settings, zero point and calibration are preserved."#,
-        r#"El archivo <code>filagram-app.bin</code> de la <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">última versión</a>. Se conservan los ajustes, el cero y la calibración."#,
-        r#"Le fichier <code>filagram-app.bin</code> de la <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">dernière version</a>. Les réglages, le zéro et la calibration sont conservés."#,
-        r#"Il file <code>filagram-app.bin</code> dell’<a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">ultima versione</a>. Impostazioni, zero e calibrazione restano salvati."#,
-        r#"Het bestand <code>filagram-app.bin</code> uit de <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">nieuwste release</a>. Instellingen, nulpunt en kalibratie blijven behouden."#,
+        r#"Oder <code>filagram-app.bin</code> aus dem <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">neuesten Release</a> manuell hochladen."#,
+        r#"Or upload <code>filagram-app.bin</code> from the <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">latest release</a> manually."#,
+        r#"O sube manualmente <code>filagram-app.bin</code> de la <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">última versión</a>."#,
+        r#"Ou téléversez manuellement <code>filagram-app.bin</code> depuis la <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">dernière version</a>."#,
+        r#"Oppure carica manualmente <code>filagram-app.bin</code> dall’<a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">ultima versione</a>."#,
+        r#"Of upload <code>filagram-app.bin</code> uit de <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">nieuwste release</a> handmatig."#,
     ]));
 
     // Placeholders and titles
@@ -1457,12 +1481,96 @@ pub const U_TOGGLE_ALLOW: [&str; 6] = [
     "Zonder knopdruk toestaan",
 ];
 pub const U_RUNNING_NEW: [&str; 6] = [
-    "Neue Firmware läuft: {0}.",
-    "New firmware running: {0}.",
-    "Nuevo firmware en marcha: {0}.",
-    "Nouveau firmware actif : {0}.",
-    "Nuovo firmware attivo: {0}.",
-    "Nieuwe firmware actief: {0}.",
+    "Neue Firmware läuft: {0}. Seite wird neu geladen …",
+    "New firmware running: {0}. Reloading page …",
+    "Nuevo firmware en marcha: {0}. Recargando página …",
+    "Nouveau firmware actif : {0}. Rechargement …",
+    "Nuovo firmware attivo: {0}. Ricaricamento …",
+    "Nieuwe firmware actief: {0}. Pagina wordt herladen …",
+];
+pub const U_CHECKING: [&str; 6] = [
+    "Suche nach Update …",
+    "Checking for update …",
+    "Buscando actualización …",
+    "Recherche de mise à jour …",
+    "Ricerca aggiornamenti …",
+    "Zoeken naar updates …",
+];
+pub const U_UP_TO_DATE: [&str; 6] =
+    ["Aktuell ({0})", "Up to date ({0})", "Al día ({0})", "À jour ({0})", "Aggiornato ({0})", "Actueel ({0})"];
+pub const U_AVAILABLE: [&str; 6] =
+    ["Verfügbar: {0}", "Available: {0}", "Disponible: {0}", "Disponible : {0}", "Disponibile: {0}", "Beschikbaar: {0}"];
+pub const U_INSTALL_Q: [&str; 6] = [
+    "Firmware {0} herunterladen und installieren?\n\nEinstellungen, Nullpunkt und Kalibrierung bleiben erhalten.",
+    "Download and install firmware {0}?\n\nSettings, zero point and calibration will be preserved.",
+    "¿Descargar e instalar el firmware {0}?\n\nSe conservarán los ajustes, el cero y la calibración.",
+    "Télécharger et installer le firmware {0} ?\n\nLes réglages, le zéro et la calibration seront conservés.",
+    "Scaricare e installare il firmware {0}?\n\nImpostazioni, zero e calibrazione resteranno salvati.",
+    "Firmware {0} downloaden en installeren?\n\nInstellingen, nulpunt en kalibratie blijven behouden.",
+];
+pub const U_DOWNLOADING: [&str; 6] = [
+    "Firmware wird heruntergeladen …",
+    "Downloading firmware …",
+    "Descargando firmware …",
+    "Téléchargement du firmware …",
+    "Download del firmware …",
+    "Firmware downloaden …",
+];
+pub const U_ERR_OFFLINE: [&str; 6] = [
+    "Station hat keine Netzwerkverbindung.",
+    "Station is offline.",
+    "La estación no tiene red.",
+    "La station est hors ligne.",
+    "La stazione è offline.",
+    "Station is offline.",
+];
+pub const U_ERR_DNS: [&str; 6] = [
+    "Update-Server konnte nicht aufgelöst werden (DNS).",
+    "Could not resolve update host (DNS).",
+    "No se pudo resolver el servidor de actualizaciones (DNS).",
+    "Impossible de résoudre le serveur de mise à jour (DNS).",
+    "Impossibile risolvere il server di aggiornamento (DNS).",
+    "Kan updateserver niet vinden (DNS).",
+];
+pub const U_ERR_UNREACH: [&str; 6] = [
+    "Update-Server nicht erreichbar.",
+    "Update server unreachable.",
+    "Servidor de actualizaciones inaccesible.",
+    "Serveur de mise à jour injoignable.",
+    "Server di aggiornamento irraggiungibile.",
+    "Updateserver niet bereikbaar.",
+];
+pub const U_ERR_TLS: [&str; 6] = [
+    "HTTPS-Verbindung zum Update-Server fehlgeschlagen.",
+    "HTTPS connection to update server failed.",
+    "Falló la conexión HTTPS con el servidor de actualizaciones.",
+    "Échec de la connexion HTTPS au serveur de mise à jour.",
+    "Connessione HTTPS al server di aggiornamento fallita.",
+    "HTTPS-verbinding met updateserver mislukt.",
+];
+pub const U_ERR_NOT_PUB: [&str; 6] = [
+    "Noch kein öffentliches Online-Release veröffentlicht.",
+    "No public online release published yet.",
+    "Aún no hay ninguna versión pública en línea.",
+    "Aucune version publique n’est encore publiée en ligne.",
+    "Nessuna versione pubblica ancora disponibile online.",
+    "Nog geen openbare online release gepubliceerd.",
+];
+pub const U_ERR_HTTP: [&str; 6] = [
+    "Update-Server lieferte einen HTTP-Fehler.",
+    "Update server returned an HTTP error.",
+    "El servidor de actualizaciones devolvió un error HTTP.",
+    "Le serveur de mise à jour a renvoyé une erreur HTTP.",
+    "Il server di aggiornamento ha restituito un errore HTTP.",
+    "Updateserver gaf een HTTP-fout terug.",
+];
+pub const U_ERR_MANIFEST: [&str; 6] = [
+    "Antwort des Update-Servers konnte nicht gelesen werden.",
+    "Could not read update manifest.",
+    "No se pudo leer el manifiesto de actualización.",
+    "Impossible de lire le manifeste de mise à jour.",
+    "Impossibile leggere il manifest di aggiornamento.",
+    "Kon updatemanifest niet lezen.",
 ];
 pub const U_OPEN_PENDING: [&str; 6] = [
     "Jetzt die Taste an der Station drücken (LED blinkt blau), um Updates ohne Tastendruck zu erlauben.",

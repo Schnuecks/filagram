@@ -11,6 +11,7 @@
 //! for a press of its button before it switches to the new firmware. Opening it needs the
 //! button too, so nobody on the network can turn the check off on their own.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
@@ -61,6 +62,33 @@ impl Phase {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RemoteState {
+    Idle,
+    Checking,
+    Ready,
+    Downloading,
+    Failed,
+}
+
+impl RemoteState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RemoteState::Idle => "idle",
+            RemoteState::Checking => "checking",
+            RemoteState::Ready => "ready",
+            RemoteState::Downloading => "downloading",
+            RemoteState::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RemoteWork {
+    Check,
+    Install,
+}
+
 /// A sector for core 0 to write.
 pub struct Job {
     pub addr: u32,
@@ -78,6 +106,11 @@ struct Shared {
     open_until: Option<u64>,
     job: Option<Job>,
     job_result: Option<bool>,
+    remote_state: RemoteState,
+    remote_version: Option<String>,
+    remote_error: Option<&'static str>,
+    want_check: bool,
+    want_install: bool,
 }
 
 static SHARED: Mutex<RefCell<Shared>> = Mutex::new(RefCell::new(Shared {
@@ -90,6 +123,11 @@ static SHARED: Mutex<RefCell<Shared>> = Mutex::new(RefCell::new(Shared {
     open_until: None,
     job: None,
     job_result: None,
+    remote_state: RemoteState::Idle,
+    remote_version: None,
+    remote_error: None,
+    want_check: false,
+    want_install: false,
 }));
 
 fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
@@ -119,6 +157,9 @@ pub struct Snapshot {
     pub error: Option<&'static str>,
     pub confirm_left_s: u32,
     pub open_pending: bool,
+    pub remote_state: RemoteState,
+    pub remote_version: Option<String>,
+    pub remote_error: Option<&'static str>,
 }
 
 pub fn snapshot() -> Snapshot {
@@ -132,6 +173,9 @@ pub fn snapshot() -> Snapshot {
         error: s.error,
         confirm_left_s: if s.phase == Phase::Confirm { (s.confirm_until.saturating_sub(now) / 1000) as u32 } else { 0 },
         open_pending: s.open_until.is_some_and(|t| t > now),
+        remote_state: s.remote_state,
+        remote_version: s.remote_version.clone(),
+        remote_error: s.remote_error,
     })
 }
 
@@ -218,6 +262,89 @@ pub fn complete(open: bool) -> bool {
 /// Opening updates waits for the button.
 pub fn request_open() {
     with(|s| s.open_until = Some(now_ms() + CONFIRM_MS));
+}
+
+/// Requests an on-demand check of the published manifest.
+pub fn request_check() -> Result<(), &'static str> {
+    with(|s| {
+        if matches!(s.remote_state, RemoteState::Checking | RemoteState::Downloading)
+            || matches!(s.phase, Phase::Receiving | Phase::Confirm | Phase::Activate)
+        {
+            return Err("busy");
+        }
+        s.want_check = true;
+        s.remote_state = RemoteState::Checking;
+        s.remote_error = None;
+        Ok(())
+    })
+}
+
+/// Requests an on-demand download and install of the published app image.
+pub fn request_install() -> Result<(), &'static str> {
+    with(|s| {
+        if s.layout.is_none() {
+            return Err("unavailable");
+        }
+        if matches!(s.remote_state, RemoteState::Checking | RemoteState::Downloading)
+            || matches!(s.phase, Phase::Receiving | Phase::Confirm | Phase::Activate)
+        {
+            return Err("busy");
+        }
+        s.want_install = true;
+        s.remote_state = RemoteState::Downloading;
+        s.remote_error = None;
+        s.error = None;
+        Ok(())
+    })
+}
+
+pub fn take_remote_work() -> Option<RemoteWork> {
+    with(|s| {
+        if s.want_install {
+            s.want_install = false;
+            s.want_check = false;
+            Some(RemoteWork::Install)
+        } else if s.want_check {
+            s.want_check = false;
+            Some(RemoteWork::Check)
+        } else {
+            None
+        }
+    })
+}
+
+pub fn check_ok(version: String) {
+    with(|s| {
+        s.remote_version = Some(version);
+        s.remote_state = RemoteState::Ready;
+        s.remote_error = None;
+    });
+}
+
+pub fn check_fail(reason: &'static str) {
+    with(|s| {
+        s.remote_state = RemoteState::Failed;
+        s.remote_error = Some(reason);
+    });
+}
+
+pub fn download_fail(reason: &'static str) {
+    with(|s| {
+        s.remote_state = RemoteState::Failed;
+        s.remote_error = Some(reason);
+        if s.phase == Phase::Receiving {
+            s.phase = Phase::Failed;
+            s.error = Some(reason);
+            s.job = None;
+        }
+    });
+}
+
+pub fn download_done() {
+    with(|s| {
+        s.remote_state = RemoteState::Ready;
+        s.remote_error = None;
+    });
 }
 
 // ---- core 0: the scale loop

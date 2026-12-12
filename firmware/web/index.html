@@ -524,9 +524,16 @@ code {
       <div class="note wide" id="s_cal_note"></div>
 
       <div class="section" id="i_sec_ota">Firmware update</div>
-      <label for="u_file" id="i_lbl_file">File</label>
-      <div class="with"><input id="u_file" type="file" accept=".bin"><button id="u_upload" class="primary" type="button">Upload</button></div>
-      <div class="hint wide" id="i_ota_hint">The <code>filagram-app.bin</code> file from the <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">latest release</a>. Settings, zero point and calibration are preserved.</div>
+      <label id="i_lbl_online">Online</label>
+      <div class="with">
+        <span class="kv" id="u_remote" style="margin-right:auto">–</span>
+        <button id="u_check" type="button">Check for update</button>
+        <button id="u_install" class="primary" type="button" hidden>Install</button>
+      </div>
+      <div class="hint wide" id="i_online_hint">Only checks when you click. Downloads directly from <code>schnuecks.github.io/filagram</code>; settings, zero point and calibration are preserved.</div>
+      <label for="u_file" id="i_lbl_file">Manual file</label>
+      <div class="with"><input id="u_file" type="file" accept=".bin"><button id="u_upload" type="button">Upload</button></div>
+      <div class="hint wide" id="i_ota_hint">Or upload <code>filagram-app.bin</code> from the <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">latest release</a> manually.</div>
       <label id="i_lbl_confirm">Confirmation</label>
       <div class="with" style="justify-content:space-between"><span class="kv" id="u_mode">–</span><button id="u_toggle" type="button">–</button></div>
       <div class="note wide" id="u_note"></div>

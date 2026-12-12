@@ -75,8 +75,8 @@ async fn run(spawner: Spawner, wifi: WIFI<'static>, usb: UsbSerialJtag<'static, 
 
     let mut dhcp = embassy_net::DhcpConfig::default();
     dhcp.hostname = HOSTNAME.try_into().ok();
-    // DHCP, HTTP sockets, Spoolman TCP, DNS and mDNS UDP
-    static RESOURCES: StaticCell<StackResources<{ HTTP_SOCKETS + 4 }>> = StaticCell::new();
+    // DHCP, HTTP sockets, Spoolman TCP, online OTA TCP, DNS and mDNS UDP
+    static RESOURCES: StaticCell<StackResources<{ HTTP_SOCKETS + 5 }>> = StaticCell::new();
     let (stack, runner) = embassy_net::new(
         Interface::station(),
         embassy_net::Config::dhcpv4(dhcp),
@@ -92,6 +92,7 @@ async fn run(spawner: Spawner, wifi: WIFI<'static>, usb: UsbSerialJtag<'static, 
         spawner.spawn(http_task(stack).unwrap());
     }
     spawner.spawn(crate::spoolman::task(stack).unwrap());
+    spawner.spawn(crate::ota_fetch::task(stack).unwrap());
 }
 
 /// Generation of the credentials the last connect attempt used, and how it went; Improv
@@ -375,6 +376,17 @@ fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Respon
                 Response::json("400 Bad Request", Body::Owned(j))
             }
         },
+        ("POST", "/api/update/check") => match crate::ota::request_check() {
+            Ok(()) => Response::json("202 Accepted", Body::Static(b"{\"ok\":true}")),
+            Err(reason) => update_error("409 Conflict", reason),
+        },
+        ("POST", "/api/update/install") => match crate::ota::request_install() {
+            Ok(()) => Response::json("202 Accepted", Body::Static(b"{\"ok\":true}")),
+            Err(reason) => {
+                let status = if reason == "busy" { "409 Conflict" } else { "400 Bad Request" };
+                update_error(status, reason)
+            }
+        },
         ("POST", "/api/update/open") => match crate::json::boolean(body, "open") {
             Some(true) if settings::update_open() => Response::json("200 OK", Body::Static(b"{\"ok\":true}")),
             Some(true) => {
@@ -609,6 +621,10 @@ fn status_json(s: &Status) -> String {
         None => j.push_str("\"slot\":null,"),
     }
     field_str(&mut j, "error", update.error);
+    let _ = write!(j, ",\"remote_state\":\"{}\",", update.remote_state.as_str());
+    field_str(&mut j, "remote_version", update.remote_version.as_deref());
+    j.push(',');
+    field_str(&mut j, "remote_error", update.remote_error);
     j.push('}');
     let current = settings::get();
     j.push_str(",\"settings\":{");
