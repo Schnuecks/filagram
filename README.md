@@ -42,7 +42,7 @@ Four plug-in M5Stack Grove modules, five support-free printed parts and four scr
 | Part | SKU | Role |
 |---|---|---|
 | AtomS3 Lite | `C124` | Controller (ESP32-S3) |
-| Mini Scales Unit | `U177` | 5 kg load cell + HX711 |
+| Mini Scales Unit | `U177` | 5 kg load cell (I²C) |
 | NFC Universal Unit | `U216` | ST25R3916, reads ISO 15693 / NFC-V tags |
 | Grove Hub 1→3 | `U006` | Connects the three units |
 
