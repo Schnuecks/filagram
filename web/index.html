@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -59,6 +59,21 @@ header {
 .brand { display: flex; align-items: center; gap: 11px; }
 .brand svg { width: 14px; height: 14px; flex: none; filter: drop-shadow(0 0 6px var(--accent)); }
 h1 { font-family: var(--display); font-size: 18px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; margin: 0; }
+.hdr-right { display: flex; align-items: center; gap: 8px; }
+.langsel {
+  font-family: var(--display);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--line);
+  padding: 4px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.langsel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pill {
   font-family: var(--display);
   font-size: 11.5px;
@@ -371,20 +386,30 @@ code {
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="var(--accent)"/></svg>
     <h1>Filagram</h1>
   </div>
-  <div class="pill" id="foot">Verbindung …</div>
+  <div class="hdr-right">
+    <div class="pill" id="foot">…</div>
+    <select id="lang" class="langsel" aria-label="Language">
+      <option value="de">DE</option>
+      <option value="en">EN</option>
+      <option value="es">ES</option>
+      <option value="fr">FR</option>
+      <option value="it">IT</option>
+      <option value="nl">NL</option>
+    </select>
+  </div>
 </header>
 
 <section class="hero">
   <div class="card">
     <div>
-      <div class="label">Waage (Brutto)</div>
+      <div class="label" id="i_gross">Scale (gross)</div>
       <div class="metric"><div><span class="big" id="weight">–</span><span class="unit">g</span></div></div>
       <div class="sub" id="spread"></div>
     </div>
     <div>
       <div class="actions">
-        <span class="hint">Leerer Teller = 0 g</span>
-        <button id="tare" type="button">Nullpunkt setzen</button>
+        <span class="hint" id="i_empty_hint">Empty plate = 0 g</span>
+        <button id="tare" type="button">Set zero</button>
       </div>
       <div class="note" id="tarenote"></div>
     </div>
@@ -392,20 +417,20 @@ code {
 
   <div class="card" id="spoolcard">
     <div>
-      <div class="label">Filament (Netto)</div>
+      <div class="label" id="i_net">Filament (net)</div>
       <div class="metric">
         <div><span class="big" id="filament">–</span><span class="unit">g</span></div>
         <span id="delta" hidden></span>
       </div>
       <div class="bar"><div id="bar"></div></div>
-      <div class="sub" id="filamentnote">Keine Spule mit Tag erkannt.</div>
+      <div class="sub" id="filamentnote">No tagged spool detected.</div>
       <div class="sub" id="emptynote"></div>
     </div>
     <div>
       <div class="actions">
-        <label class="check" id="fastwritebox"><input type="checkbox" id="fastwrite"> ohne Nachfrage</label>
-        <button id="write" class="primary" type="button" disabled>Gewicht speichern</button>
-        <button id="gotag" class="primary" type="button" hidden>Tag beschreiben</button>
+        <label class="check" id="fastwritebox"><input type="checkbox" id="fastwrite"> <span id="i_fastwrite">skip confirm</span></label>
+        <button id="write" class="primary" type="button" disabled>Save weight</button>
+        <button id="gotag" class="primary" type="button" hidden>Write tag</button>
       </div>
       <div class="note" id="writenote"></div>
       <div class="note" id="spoolmannote"></div>
@@ -414,55 +439,55 @@ code {
 </section>
 
 <section class="card">
-  <div class="label">Erkannte Spule</div>
+  <div class="label" id="i_detected">Detected spool</div>
   <table id="spool"><tr><td>Tag</td><td>–</td></tr></table>
 </section>
 
 <details class="card" id="tagcard">
-  <summary class="label" id="tagsummary">Tag beschreiben</summary>
+  <summary class="label" id="tagsummary">Write tag</summary>
   <div class="panel">
     <div class="form">
       <div class="group" id="f_sm" hidden>
         <div class="section">Spoolman</div>
-        <label for="f_spool" id="f_spoollabel">Spule Nr.</label>
-        <div class="with"><div class="pick" id="f_pick" hidden><button type="button" id="f_pickbtn" class="pickbtn" aria-haspopup="listbox" aria-expanded="false"><span id="f_pickdot" class="swatch none"></span><span id="f_picktext">Spule wählen …</span></button><div class="pickpop" id="f_pickpop" hidden><input id="f_pickq" placeholder="Suchen …" autocomplete="off" aria-label="Spule suchen"><ul id="f_picklist" role="listbox"></ul></div></div><input id="f_spool" type="number" min="1" step="1" inputmode="numeric" placeholder="z. B. 44"><button id="f_link" type="button">Übernehmen</button></div>
+        <label for="f_spool" id="f_spoollabel">Spool #</label>
+        <div class="with"><div class="pick" id="f_pick" hidden><button type="button" id="f_pickbtn" class="pickbtn" aria-haspopup="listbox" aria-expanded="false"><span id="f_pickdot" class="swatch none"></span><span id="f_picktext">Choose spool …</span></button><div class="pickpop" id="f_pickpop" hidden><input id="f_pickq" placeholder="Search …" autocomplete="off" aria-label="Search spool"><ul id="f_picklist" role="listbox"></ul></div></div><input id="f_spool" type="number" min="1" step="1" inputmode="numeric" placeholder="e.g. 44"><button id="f_link" type="button">Apply</button></div>
         <div class="hint wide" id="f_spoolhint"></div>
       </div>
 
       <div class="group" id="f_tplbox">
-        <div class="section">Vorlage</div>
-        <label for="f_tpl">Gespeichert</label>
+        <div class="section" id="i_sec_tpl">Template</div>
+        <label for="f_tpl" id="i_lbl_tpl">Saved</label>
         <div class="with">
-          <select id="f_tpl"><option value="">Vorlage wählen …</option></select>
-          <button id="f_tplsave" type="button">Merken</button>
-          <button id="f_tpldel" class="danger" type="button" title="Vorlage löschen" hidden>✕</button>
+          <select id="f_tpl"><option value="">Choose template …</option></select>
+          <button id="f_tplsave" type="button">Save</button>
+          <button id="f_tpldel" class="danger" type="button" title="Delete template" hidden>✕</button>
         </div>
       </div>
 
-      <div class="section">Material</div>
-      <label for="f_brand">Hersteller</label><input id="f_brand" autocomplete="off">
-      <label for="f_name">Material</label><input id="f_name" autocomplete="off" placeholder="z. B. PLA+ Light Brown">
-      <label for="f_type">Typ</label><select id="f_type"></select>
-      <label for="f_color">Farbe</label><input id="f_color" type="color" value="#808080">
+      <div class="section" id="i_sec_mat">Material</div>
+      <label for="f_brand" id="i_lbl_brand">Brand</label><input id="f_brand" autocomplete="off">
+      <label for="f_name" id="i_lbl_name">Material</label><input id="f_name" autocomplete="off" placeholder="e.g. PLA+ Light Brown">
+      <label for="f_type" id="i_lbl_type">Type</label><select id="f_type"></select>
+      <label for="f_color" id="i_lbl_color">Colour</label><input id="f_color" type="color" value="#808080">
 
-      <div class="section">Gewichte</div>
-      <label for="f_full">Füllgewicht (g)</label><input id="f_full" type="number" min="0" step="1" inputmode="numeric" placeholder="1000">
-      <label for="f_empty">Leerspule (g)</label>
-      <div class="with"><input id="f_empty" type="number" min="0" step="1" inputmode="numeric"><button id="f_weigh" type="button">Wiegen</button></div>
-      <div class="hint wide with" style="justify-content:space-between"><span id="f_suggest"></span><button id="f_usesuggest" type="button" hidden>Übernehmen</button></div>
-      <label for="f_rest">Filament übrig (g)</label>
-      <div class="with"><input id="f_rest" type="number" min="0" step="1" inputmode="numeric" placeholder="voll"><button id="f_fromscale" type="button">Von der Waage</button></div>
+      <div class="section" id="i_sec_weights">Weights</div>
+      <label for="f_full" id="i_lbl_full">Net weight (g)</label><input id="f_full" type="number" min="0" step="1" inputmode="numeric" placeholder="1000">
+      <label for="f_empty" id="i_lbl_empty">Empty spool (g)</label>
+      <div class="with"><input id="f_empty" type="number" min="0" step="1" inputmode="numeric"><button id="f_weigh" type="button">Weigh</button></div>
+      <div class="hint wide with" style="justify-content:space-between"><span id="f_suggest"></span><button id="f_usesuggest" type="button" hidden>Apply</button></div>
+      <label for="f_rest" id="i_lbl_rest">Filament left (g)</label>
+      <div class="with"><input id="f_rest" type="number" min="0" step="1" inputmode="numeric" placeholder="full"><button id="f_fromscale" type="button">From scale</button></div>
 
-      <div class="section">Druckparameter</div>
-      <label for="f_print">Drucktemperatur (°C)</label><input id="f_print" type="number" min="0" step="1" inputmode="numeric">
-      <label for="f_bed">Betttemperatur (°C)</label><input id="f_bed" type="number" min="0" step="1" inputmode="numeric">
-      <label for="f_density">Dichte (g/cm³)</label><input id="f_density" type="number" min="0" step="0.01" inputmode="decimal">
-      <label for="f_diameter">Durchmesser (mm)</label><input id="f_diameter" type="number" min="0" step="0.01" inputmode="decimal" value="1.75">
+      <div class="section" id="i_sec_print">Print settings</div>
+      <label for="f_print" id="i_lbl_print">Print temp (°C)</label><input id="f_print" type="number" min="0" step="1" inputmode="numeric">
+      <label for="f_bed" id="i_lbl_bed">Bed temp (°C)</label><input id="f_bed" type="number" min="0" step="1" inputmode="numeric">
+      <label for="f_density" id="i_lbl_density">Density (g/cm³)</label><input id="f_density" type="number" min="0" step="0.01" inputmode="decimal">
+      <label for="f_diameter" id="i_lbl_diam">Diameter (mm)</label><input id="f_diameter" type="number" min="0" step="0.01" inputmode="decimal" value="1.75">
     </div>
     <div class="buttons">
-      <button id="f_clear" class="spacer" type="button">Leeren</button>
-      <button id="f_fromtag" type="button">Vom Tag</button>
-      <button id="f_write" class="primary" type="button" disabled>Auf Tag schreiben</button>
+      <button id="f_clear" class="spacer" type="button">Clear</button>
+      <button id="f_fromtag" type="button">From tag</button>
+      <button id="f_write" class="primary" type="button" disabled>Write to tag</button>
     </div>
     <div class="note" id="f_tagnote"></div>
     <div class="note" id="formnote"></div>
@@ -470,39 +495,39 @@ code {
 </details>
 
 <details class="card" id="settingscard">
-  <summary class="label">Einstellungen</summary>
+  <summary class="label" id="i_settings">Settings</summary>
   <div class="panel">
     <div class="form">
-      <div class="section">Station</div>
-      <label>WLAN</label><span class="kv" id="s_ssid">–</span>
-      <label>IP-Adresse</label><span class="kv" id="s_ip">–</span>
+      <div class="section" id="i_sec_station">Station</div>
+      <label id="i_lbl_wifi">Wi-Fi</label><span class="kv" id="s_ssid">–</span>
+      <label id="i_lbl_ip">IP address</label><span class="kv" id="s_ip">–</span>
       <label>Firmware</label><div><code id="s_version">–</code></div>
-      <div class="hint wide">Erreichbar unter <code>http://filagram.local/</code>. WLAN wird bei Bedarf über USB (Installationsseite) geändert.</div>
+      <div class="hint wide" id="i_station_hint">Reachable at <code>http://filagram.local/</code>. Change Wi-Fi over USB using the install page if needed.</div>
 
       <details class="fold wide" id="s_smbox">
-        <summary class="section">Spoolman (optional)</summary>
+        <summary class="section" id="i_sm_fold">Spoolman (optional)</summary>
         <div class="form">
-          <div class="hint wide">Nur wenn du <a href="https://github.com/Donkie/Spoolman" target="_blank" rel="noopener">Spoolman</a> nutzt. Ohne Adresse arbeitet die Station allein, alle Daten stehen auf dem Tag.</div>
-          <label for="s_spoolman">Adresse</label>
-          <div class="with"><input id="s_spoolman" autocomplete="off" placeholder="https://spoolman.example.com"><button id="s_save" type="button">Speichern</button></div>
-          <div class="hint wide">HTTP oder HTTPS (TLS 1.3), IP oder Hostname (auch mit Pfad). Leer lassen zum Abschalten.</div>
+          <div class="hint wide" id="i_sm_hint">Only if you run <a href="https://github.com/Donkie/Spoolman" target="_blank" rel="noopener">Spoolman</a>. Leave blank to run standalone—all data stays on the tag.</div>
+          <label for="s_spoolman" id="i_lbl_sm_url">Address</label>
+          <div class="with"><input id="s_spoolman" autocomplete="off" placeholder="https://spoolman.example.com"><button id="s_save" type="button">Save</button></div>
+          <div class="hint wide" id="i_sm_url_hint">HTTP or HTTPS (TLS 1.3), IP or hostname (path optional). Leave empty to disable.</div>
           <div class="note wide" id="s_note"></div>
         </div>
       </details>
 
-      <div class="section">Waagen-Kalibrierung</div>
-      <label>Faktor</label>
-      <div class="with" style="justify-content:space-between"><span class="kv" id="s_cal_info">–</span><button id="s_cal_reset" class="danger" type="button" hidden>Zurücksetzen</button></div>
-      <label for="s_cal_grams">Referenzgewicht (g)</label>
-      <div class="with"><input id="s_cal_grams" type="number" min="50" max="5000" step="1" inputmode="numeric" placeholder="1000"><button id="s_calibrate" type="button">Kalibrieren</button></div>
-      <div class="hint wide">Erst leeren Teller tarieren, dann bekanntes Gewicht (50–5000 g) ruhig auflegen und „Kalibrieren“ klicken.</div>
+      <div class="section" id="i_sec_cal">Scale calibration</div>
+      <label id="i_lbl_factor">Factor</label>
+      <div class="with" style="justify-content:space-between"><span class="kv" id="s_cal_info">–</span><button id="s_cal_reset" class="danger" type="button" hidden>Reset</button></div>
+      <label for="s_cal_grams" id="i_lbl_ref">Reference weight (g)</label>
+      <div class="with"><input id="s_cal_grams" type="number" min="50" max="5000" step="1" inputmode="numeric" placeholder="1000"><button id="s_calibrate" type="button">Calibrate</button></div>
+      <div class="hint wide" id="i_cal_hint">Tare the empty plate first, then place a known weight (50–5000 g) steadily on it and click “Calibrate”.</div>
       <div class="note wide" id="s_cal_note"></div>
 
-      <div class="section">Firmware-Update</div>
-      <label for="u_file">Datei</label>
-      <div class="with"><input id="u_file" type="file" accept=".bin"><button id="u_upload" class="primary" type="button">Aufspielen</button></div>
-      <div class="hint wide">Die Datei <code>filagram-app.bin</code> aus einem Release. Einstellungen, Nullpunkt und Kalibrierung bleiben erhalten.</div>
-      <label>Bestätigung</label>
+      <div class="section" id="i_sec_ota">Firmware update</div>
+      <label for="u_file" id="i_lbl_file">File</label>
+      <div class="with"><input id="u_file" type="file" accept=".bin"><button id="u_upload" class="primary" type="button">Upload</button></div>
+      <div class="hint wide" id="i_ota_hint">The <code>filagram-app.bin</code> file from the <a href="https://github.com/Schnuecks/filagram/releases/latest" target="_blank" rel="noopener">latest release</a>. Settings, zero point and calibration are preserved.</div>
+      <label id="i_lbl_confirm">Confirmation</label>
       <div class="with" style="justify-content:space-between"><span class="kv" id="u_mode">–</span><button id="u_toggle" type="button">–</button></div>
       <div class="note wide" id="u_note"></div>
     </div>

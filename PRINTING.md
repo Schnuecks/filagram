@@ -54,7 +54,13 @@ Fits differ between printers and materials; PETG usually needs a little more cle
 If a fit is too tight, adjust the clearances at the top of `station.scad` (`cradle_play`, `atom_play`, `u177_play`)
 and render the parts again.
 
+<p align="center">
+  <img src="docs/assets/station-fit.png" alt="Fit test piece with snap-pin mount, AtomS3 Lite pocket and M3 screw seat" width="65%">
+</p>
+
 ## Tips
 
 * **PETG on smooth PEI** can stick too well and tear the surface. Use a textured sheet or a release agent such as glue stick.
 * **Transparent PETG** looks good with Hilbert curve infill or Hilbert top and bottom surfaces, because the pattern shows through.
+
+Once the parts are printed, continue with [ASSEMBLY.md](ASSEMBLY.md).

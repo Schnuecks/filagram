@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Live page of the station, built for WebAssembly and served by the firmware"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [lib]

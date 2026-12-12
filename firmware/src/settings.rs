@@ -38,7 +38,7 @@ const BUILD_SPOOLMAN: Option<&str> = option_env!("SPOOL_SPOOLMAN_URL");
 pub struct Settings {
     pub ssid: Option<String>,
     pub password: String,
-    /// `http://192.168.1.2:7912` or `http://spoolman.home.lan:7912`; `None` for off.
+    /// `http://192.168.1.2:7912` or `http://spoolman.local:7912`; `None` for off.
     pub spoolman: Option<String>,
     /// Scale calibration in raw HX711 counts per gram; `None` uses [`DEFAULT_COUNTS_PER_GRAM`].
     pub counts_per_gram: Option<f32>,

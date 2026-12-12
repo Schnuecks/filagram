@@ -53,8 +53,8 @@ fn version() {
 /// passwort, pass, pw, kennwort, key, schlüssel. Without keys, the first line is the name
 /// and the second the password. Without the file the firmware runs without Wi-Fi, as in CI.
 ///
-/// `spoolman=http://192.168.195.250:7912` names the Spoolman the station reports to; an IP
-/// address, not a host name. Without it the station leaves Spoolman alone.
+/// `spoolman=http://192.168.1.2:7912` names the Spoolman the station reports to; an IP
+/// address or hostname. Without it the station leaves Spoolman alone.
 fn wifi_credentials() {
     let path = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("wifi.conf");
     println!("cargo:rerun-if-changed={}", path.display());

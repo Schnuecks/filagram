@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "ST25R3916 NFC reader over I2C, ISO 15693 (NFC-V) reader mode (no_std, embedded-hal)"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

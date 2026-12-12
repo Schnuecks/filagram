@@ -9,7 +9,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::{Element, Event, HtmlElement, KeyboardEvent};
 
 use crate::form::{set_value, value};
-use crate::{el, esc};
+use crate::{el, esc, i18n};
 
 /// One spool in the list.
 pub struct Item {
@@ -73,7 +73,7 @@ pub fn set_items(items: Vec<Item>) {
 pub fn show(id: &str) {
     let (label, color) = ITEMS.with_borrow(|items| match items.iter().find(|i| i.id == id) {
         Some(i) => (i.label.clone(), i.color.clone()),
-        None => ("Spule wählen …".into(), None),
+        None => (i18n::pick(i18n::PICK_CHOOSE).into(), None),
     });
     el("f_picktext").set_text_content(Some(&label));
     let dot = el("f_pickdot");
@@ -128,7 +128,7 @@ fn render() {
         }
     });
     if html.is_empty() {
-        html = r#"<li class="empty">Keine Spule gefunden.</li>"#.into();
+        html = format!(r#"<li class="empty">{}</li>"#, esc(i18n::pick(i18n::PICK_EMPTY)));
     }
     el("f_picklist").set_inner_html(&html);
 }

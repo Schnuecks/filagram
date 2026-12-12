@@ -93,7 +93,7 @@ pub fn target() -> Option<Target> {
     crate::settings::spoolman_url().as_deref().and_then(parse_address)
 }
 
-/// Parses `https://spoolman.example.com`, `https://home.lan:8443/spoolman`,
+/// Parses `https://spoolman.example.com`, `https://spoolman.local:8443/spoolman`,
 /// `http://192.168.1.2:7912` or `192.168.1.2`, with or without a trailing slash.
 pub fn parse_address(url: &str) -> Option<Target> {
     let trimmed = url.trim();

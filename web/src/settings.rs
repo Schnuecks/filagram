@@ -9,7 +9,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlButtonElement;
 
 use crate::form::{on_click, on_input, set_value, value};
-use crate::{el, fetch_json, get, num, post_json, set_text, text};
+use crate::{el, fetch_json, get, i18n, num, post_json, set_text, text};
 
 thread_local! {
     /// The address field was edited and not saved yet, so the status leaves it alone.
@@ -33,7 +33,7 @@ pub fn tick(s: &JsValue) {
         "s_ssid",
         &match text(&settings, "ssid") {
             Some(ssid) => ssid,
-            None => "keins".into(),
+            None => i18n::pick(i18n::NONE_WORD).into(),
         },
     );
     set_text("s_ip", &text(s, "ip").unwrap_or_else(|| "–".into()));
@@ -48,8 +48,8 @@ pub fn tick(s: &JsValue) {
     }
     if let Some(cpg) = num(&settings, "counts_per_gram") {
         let calibrated = get(&settings, "calibrated").as_bool() == Some(true);
-        let tag = if calibrated { "kalibriert" } else { "Standardwert" };
-        set_text("s_cal_info", &format!("{cpg:.1} Counts/g ({tag})"));
+        let tag = if calibrated { i18n::pick(i18n::CAL_TAG_CAL) } else { i18n::pick(i18n::CAL_TAG_DEF) };
+        set_text("s_cal_info", &format!("{cpg:.1} counts/g ({tag})"));
         el("s_cal_reset").set_hidden(!calibrated);
     }
 
@@ -71,30 +71,25 @@ async fn save() {
     let data = Object::new();
     let _ = Reflect::set(&data, &"spoolman".into(), &value("s_spoolman").trim().into());
     let Ok(body) = JSON::stringify(&data) else { return };
-    set_text("s_note", "Wird gespeichert …");
+    set_text("s_note", i18n::pick(i18n::SAVING));
     match post_json("/api/settings", &String::from(body)).await {
         Ok(_) => {
             DIRTY.set(false);
-            set_text("s_note", "Gespeichert.");
+            set_text("s_note", i18n::pick(i18n::SAVED));
         }
-        Err(e) if e.as_string().as_deref() == Some("HTTP error") => set_text(
-            "s_note",
-            "Adresse nicht verstanden: z. B. https://spoolman.example.com oder http://192.168.1.10:7912.",
-        ),
-        Err(_) => set_text("s_note", "Keine Verbindung zur Station."),
+        Err(e) if e.as_string().as_deref() == Some("HTTP error") => set_text("s_note", i18n::pick(i18n::BAD_ADDR)),
+        Err(_) => set_text("s_note", i18n::pick(i18n::NO_CONNECTION)),
     }
 }
 
 async fn calibrate() {
     let raw = value("s_cal_grams").trim().replace(',', ".");
     let Some(grams) = raw.parse::<f64>().ok().filter(|v| v.is_finite() && (50.0..=5000.0).contains(v)) else {
-        set_text("s_cal_note", "Bitte ein Referenzgewicht zwischen 50 g und 5000 g eingeben.");
+        set_text("s_cal_note", i18n::pick(i18n::CAL_RANGE_ERR));
         return;
     };
     let window = web_sys::window().unwrap();
-    let question = format!(
-        "Waage auf {grams:.0} g kalibrieren?\n\nDer Nullpunkt muss vorher mit leerem Teller gesetzt worden sein und das {grams:.0}-g-Gewicht ruhig aufliegen."
-    );
+    let question = i18n::fmt1(i18n::CAL_CONFIRM, &format!("{grams:.0}"));
     if !window.confirm_with_message(&question).unwrap_or(false) {
         return;
     }
@@ -102,14 +97,14 @@ async fn calibrate() {
     let _ = Reflect::set(&data, &"grams".into(), &grams.into());
     let Ok(body) = JSON::stringify(&data) else { return };
     cal_button().set_disabled(true);
-    set_text("s_cal_note", "Wird kalibriert … Gewicht ruhig liegen lassen.");
+    set_text("s_cal_note", i18n::pick(i18n::CAL_BUSY));
     let request = async {
         let s = fetch_json("/api/status", "GET").await?;
         CAL_FROM.set(Some(num(&get(&s, "last_calibrate"), "seq").unwrap_or(0.0)));
         post_json("/api/calibrate", &String::from(body)).await
     };
     if request.await.is_err() {
-        set_text("s_cal_note", "Keine Verbindung zur Station.");
+        set_text("s_cal_note", i18n::pick(i18n::NO_CONNECTION));
         CAL_FROM.set(None);
         cal_button().set_disabled(false);
     }
@@ -117,32 +112,29 @@ async fn calibrate() {
 
 async fn reset_calibration() {
     let window = web_sys::window().unwrap();
-    if !window
-        .confirm_with_message("Kalibrierung auf den Standardwert (-182,7 Counts/g) zurücksetzen?")
-        .unwrap_or(false)
-    {
+    if !window.confirm_with_message(i18n::pick(i18n::CAL_RESET_Q)).unwrap_or(false) {
         return;
     }
-    set_text("s_cal_note", "Wird zurückgesetzt …");
+    set_text("s_cal_note", i18n::pick(i18n::CAL_RESET_BUSY));
     match post_json("/api/calibrate/reset", "{}").await {
-        Ok(_) => set_text("s_cal_note", "Kalibrierung auf Standardwert zurückgesetzt."),
-        Err(_) => set_text("s_cal_note", "Keine Verbindung zur Station."),
+        Ok(_) => set_text("s_cal_note", i18n::pick(i18n::CAL_RESET_OK)),
+        Err(_) => set_text("s_cal_note", i18n::pick(i18n::NO_CONNECTION)),
     }
 }
 
 fn cal_note(result: Option<&str>, cpg: Option<f64>) -> String {
     match result {
         Some("calibrated") => match cpg {
-            Some(c) => format!("Kalibriert und gespeichert ({c:.1} Counts/g)."),
-            None => "Kalibriert und gespeichert.".into(),
+            Some(c) => i18n::fmt1(i18n::CAL_OK_FMT, &format!("{c:.1}")),
+            None => i18n::pick(i18n::CAL_OK).into(),
         },
-        Some("pending") => "Wird kalibriert … Gewicht ruhig liegen lassen.".into(),
-        Some("too_light") => "Referenzgewicht zu klein (mindestens 50 g).".into(),
-        Some("no_load") => "Kaum Last erkannt – liegt das Gewicht wirklich auf dem Teller?".into(),
-        Some("unsteady") => "Gewicht nicht ruhig, bitte noch einmal.".into(),
-        Some("read_failed") => "Waage konnte nicht gelesen werden.".into(),
-        Some("flash_failed") => "Kalibrierung konnte nicht im Flash gespeichert werden.".into(),
-        Some(other) => format!("Kalibrierung fehlgeschlagen ({other})."),
+        Some("pending") => i18n::pick(i18n::CAL_BUSY).into(),
+        Some("too_light") => i18n::pick(i18n::CAL_TOO_LIGHT).into(),
+        Some("no_load") => i18n::pick(i18n::CAL_NO_LOAD).into(),
+        Some("unsteady") => i18n::pick(i18n::W_UNSTEADY).into(),
+        Some("read_failed") => i18n::pick(i18n::CAL_READ_ERR).into(),
+        Some("flash_failed") => i18n::pick(i18n::CAL_FLASH_ERR).into(),
+        Some(other) => i18n::fmt1(i18n::CAL_OTHER, other),
         None => String::new(),
     }
 }
