@@ -26,10 +26,11 @@ Access and updates:
 - Filagram has no built-in login. Run it on a trusted local network and do not expose it
   directly to the internet.
 - State-changing JSON API endpoints (`POST /api/*`) require `Content-Type: application/json`.
-- Over-the-air firmware updates (`POST /api/update`) write to the inactive OTA slot, check the
-  ESP-IDF header, chip ID and SHA-256 checksum, and by default wait up to 60 seconds for a
-  physical press of the AtomS3 Lite button before switching slots. Disabling this confirmation
-  also requires pressing the physical button.
+- Over-the-air firmware updates (both on-demand online downloads via `POST /api/update/install`
+  and manual uploads via `POST /api/update`) write to the inactive OTA slot, check the ESP-IDF
+  header, chip ID and SHA-256 checksum, and by default wait up to 60 seconds for a physical
+  press of the AtomS3 Lite button before switching slots. Disabling this confirmation also
+  requires pressing the physical button.
 
 Credentials and data handling:
 
@@ -37,5 +38,9 @@ Credentials and data handling:
   partition. The Wi-Fi password is never returned by the HTTP API.
 - The embedded Rust/WASM web UI bundles its own scripts and fonts and loads nothing from
   third-party servers.
-- Without a configured Spoolman URL, the station makes no outbound network connections. With
-  Spoolman configured, it supports plain HTTP as well as HTTPS (TLS 1.3).
+- The station never polls for firmware updates in the background. Online update checks
+  (`POST /api/update/check`) and downloads (`POST /api/update/install`) only run when you
+  click the button in settings and fetch static files from `https://schnuecks.github.io/filagram/`
+  over TLS 1.3. Without Spoolman configured and without clicking check/install, the station
+  makes no outbound network connections. With Spoolman configured, it supports plain HTTP as
+  well as HTTPS (TLS 1.3).

@@ -45,6 +45,7 @@ mod json;
 mod mdns;
 mod net;
 mod ota;
+mod ota_fetch;
 mod settings;
 mod spoolman;
 mod state;
