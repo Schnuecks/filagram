@@ -1,7 +1,6 @@
 //! Settings the station keeps in flash: Wi-Fi, the Spoolman address, the scale calibration
 //! and whether firmware updates need the button.
-//! Improv over USB and the web page change them; `wifi.conf` at build time only gives the
-//! values a station starts with before anything was stored.
+//! Improv over USB and the web page change them.
 //!
 //! The record lies in the nvs partition behind the zero, one sector on: "SPS2", the payload
 //! length (u16), the payload as entries of key byte, length byte and value, then an FNV-1a
@@ -29,11 +28,6 @@ const KEY_SPOOLMAN: u8 = 3;
 const KEY_COUNTS_PER_GRAM: u8 = 4;
 const KEY_UPDATE_OPEN: u8 = 5;
 
-/// From `wifi.conf` at build time.
-const BUILD_SSID: Option<&str> = option_env!("SPOOL_WIFI_SSID");
-const BUILD_PASSWORD: Option<&str> = option_env!("SPOOL_WIFI_PASSWORD");
-const BUILD_SPOOLMAN: Option<&str> = option_env!("SPOOL_SPOOLMAN_URL");
-
 #[derive(Clone, Default, PartialEq)]
 pub struct Settings {
     pub ssid: Option<String>,
@@ -48,17 +42,6 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// What `wifi.conf` gave at build time.
-    pub fn built_in() -> Settings {
-        Settings {
-            ssid: BUILD_SSID.map(String::from),
-            password: BUILD_PASSWORD.unwrap_or("").into(),
-            spoolman: BUILD_SPOOLMAN.map(String::from),
-            counts_per_gram: None,
-            update_open: false,
-        }
-    }
-
     pub fn encode(&self) -> Vec<u8> {
         let mut payload = Vec::new();
         let mut put = |key: u8, value: &str| {
@@ -139,9 +122,9 @@ static SPOOLMAN: AtomicBool = AtomicBool::new(false);
 /// Active scale calibration as `f32::to_bits`; read every sample by the scale loop.
 static COUNTS_PER_GRAM_BITS: AtomicU32 = AtomicU32::new(DEFAULT_COUNTS_PER_GRAM.to_bits());
 
-/// At start: the stored settings, or the built-in ones without a record.
+/// At start: the stored settings, or defaults without a record.
 pub fn init(stored: Option<Settings>) {
-    let settings = stored.unwrap_or_else(Settings::built_in);
+    let settings = stored.unwrap_or_default();
     SPOOLMAN.store(settings.spoolman.is_some(), Ordering::Relaxed);
     COUNTS_PER_GRAM_BITS
         .store(settings.counts_per_gram.unwrap_or(DEFAULT_COUNTS_PER_GRAM).to_bits(), Ordering::Relaxed);

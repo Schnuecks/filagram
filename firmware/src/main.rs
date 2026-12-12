@@ -20,8 +20,7 @@
 //! `spoolman.rs`).
 //!
 //! Settings: Wi-Fi and the Spoolman address live in flash (`settings.rs`). Improv over USB
-//! sets the Wi-Fi from a browser (`improv.rs`); `wifi.conf` at build time only gives the
-//! values used until something is stored.
+//! sets the Wi-Fi from a browser (`improv.rs`).
 //!
 //! Zero: with the spool plate on and no spool, press "Nullpunkt setzen" on the web page;
 //! with the plate off, the button on top of the Atom does the same. The zero is stored in flash and used after every start, so a spool may lie on the scale
