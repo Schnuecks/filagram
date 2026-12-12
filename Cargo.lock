@@ -189,7 +189,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "espota"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sha2",
 ]
@@ -202,7 +202,7 @@ checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
 
 [[package]]
 name = "filagram-web"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "js-sys",
  "openprinttag",
@@ -402,7 +402,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "m5scales"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "embedded-hal",
 ]
@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "nau7802"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "embedded-hal",
 ]
@@ -438,7 +438,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openprinttag"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_norway",
@@ -666,7 +666,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "st25r3916"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "embedded-hal",
 ]
@@ -1004,7 +1004,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde_json",
  "ureq",
