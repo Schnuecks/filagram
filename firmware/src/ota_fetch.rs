@@ -5,6 +5,7 @@
 //! settings page. Both fetch static files from the GitHub Pages installer site (no redirects, no
 //! API rate limits) and stream the image straight through `espota` into the inactive OTA slot.
 
+use alloc::boxed::Box;
 use alloc::vec;
 use core::fmt::Write as _;
 
@@ -12,10 +13,8 @@ use embassy_net::dns::DnsQueryType;
 use embassy_net::tcp::TcpSocket;
 use embassy_net::{IpEndpoint, Stack};
 use embassy_time::{Duration, Timer, with_timeout};
-use embedded_tls::{Aes128GcmSha256, TlsConfig, TlsConnection, TlsContext, UnsecureProvider};
-use esp_hal::rng::Rng;
+use embedded_tls::{Aes128GcmSha256, InsecureNoVerify, TlsConfig, TlsConnection, TlsContext};
 use esp_println::print;
-use rand_core::{CryptoRng, RngCore};
 
 use crate::{json, ota, settings};
 
@@ -38,32 +37,6 @@ macro_rules! line {
         print!("{}\r\n", format_args!($($arg)*));
     }};
 }
-
-struct EspRng(Rng);
-
-impl RngCore for EspRng {
-    fn next_u32(&mut self) -> u32 {
-        self.0.random()
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        (u64::from(self.0.random()) << 32) | u64::from(self.0.random())
-    }
-
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        for chunk in dest.chunks_mut(4) {
-            let bytes = self.0.random().to_le_bytes();
-            chunk.copy_from_slice(&bytes[..chunk.len()]);
-        }
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.fill_bytes(dest);
-        Ok(())
-    }
-}
-
-impl CryptoRng for EspRng {}
 
 #[embassy_executor::task]
 pub async fn task(stack: Stack<'static>) {
@@ -135,11 +108,11 @@ async fn fetch_manifest(stack: Stack<'static>) -> Result<alloc::string::String, 
 
     let mut read_buf = vec![0u8; TLS_READ_BUF];
     let mut write_buf = vec![0u8; TLS_WRITE_BUF];
-    let config = TlsConfig::new().enable_rsa_signatures().with_alpn(&[b"http/1.1"]).with_server_name(UPDATE_HOST);
-    let mut tls = TlsConnection::new(socket, &mut read_buf, &mut write_buf);
+    let config = TlsConfig::new().with_alpn(&[b"http/1.1"]).with_server_name(UPDATE_HOST);
+    let mut tls: TlsConnection<_, Aes128GcmSha256> = TlsConnection::new(socket, &mut read_buf, &mut write_buf);
     with_timeout(
         Duration::from_secs(CONNECT_TIMEOUT_S),
-        tls.open(TlsContext::new(&config, UnsecureProvider::new::<Aes128GcmSha256>(EspRng(Rng::new())))),
+        Box::pin(tls.open(TlsContext::new(&config, InsecureNoVerify))),
     )
     .await
     .map_err(|_| "tls_failed")?
@@ -204,11 +177,11 @@ async fn download_and_flash(stack: Stack<'static>) -> Result<(), &'static str> {
 
     let mut read_buf = vec![0u8; TLS_READ_BUF];
     let mut write_buf = vec![0u8; TLS_WRITE_BUF];
-    let config = TlsConfig::new().enable_rsa_signatures().with_alpn(&[b"http/1.1"]).with_server_name(UPDATE_HOST);
-    let mut tls = TlsConnection::new(socket, &mut read_buf, &mut write_buf);
+    let config = TlsConfig::new().with_alpn(&[b"http/1.1"]).with_server_name(UPDATE_HOST);
+    let mut tls: TlsConnection<_, Aes128GcmSha256> = TlsConnection::new(socket, &mut read_buf, &mut write_buf);
     with_timeout(
         Duration::from_secs(CONNECT_TIMEOUT_S),
-        tls.open(TlsContext::new(&config, UnsecureProvider::new::<Aes128GcmSha256>(EspRng(Rng::new())))),
+        Box::pin(tls.open(TlsContext::new(&config, InsecureNoVerify))),
     )
     .await
     .map_err(|_| "tls_failed")?
