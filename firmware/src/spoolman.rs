@@ -17,21 +17,22 @@
 //! path. HTTPS uses TLS 1.3 (`embedded-tls`) with SNI and skips CA verification so LAN /
 //! homelab certificates work without a root store or RTC clock.
 
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
+use embassy_crypto_rustcrypto as _;
 use embassy_net::dns::DnsQueryType;
 use embassy_net::tcp::TcpSocket;
 use embassy_net::{IpAddress, IpEndpoint, Ipv4Address, Stack};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_io_async::Write as _;
-use embedded_tls::{Aes128GcmSha256, TlsConfig, TlsConnection, TlsContext, UnsecureProvider};
+use embedded_tls::{Aes128GcmSha256, InsecureNoVerify, TlsConfig, TlsConnection, TlsContext};
 use esp_hal::rng::Rng;
 use esp_println::print;
-use rand_core::{CryptoRng, RngCore};
 
 use crate::json;
 use crate::state::{self, FillResult, Lookup, MeasureRequest, ScanRequest, SpoolEntry, WriteResult};
@@ -571,32 +572,20 @@ async fn lookup(stack: Stack<'static>, server: &Target, uid: &[u8; 8], body: &st
     }
 }
 
-/// Hardware TRNG adapter for `embedded-tls` (`rand_core 0.6`).
-struct EspRng(Rng);
+/// Hardware TRNG driver for `embassy-crypto` (used by `embedded-tls`).
+struct EspCryptoRng;
 
-impl RngCore for EspRng {
-    fn next_u32(&mut self) -> u32 {
-        self.0.random()
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        (u64::from(self.0.random()) << 32) | u64::from(self.0.random())
-    }
-
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
+impl embassy_crypto::driver::Rng for EspCryptoRng {
+    fn fill_bytes(dest: &mut [u8]) {
+        let rng = Rng::new();
         for chunk in dest.chunks_mut(4) {
-            let bytes = self.0.random().to_le_bytes();
+            let bytes = rng.random().to_le_bytes();
             chunk.copy_from_slice(&bytes[..chunk.len()]);
         }
     }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.fill_bytes(dest);
-        Ok(())
-    }
 }
 
-impl CryptoRng for EspRng {}
+embassy_crypto::rng_impl!(EspCryptoRng);
 
 /// One HTTP or HTTPS (TLS 1.3) request with a JSON body; returns the status and the length
 /// of the response body copied to the start of `answer`.
@@ -682,19 +671,16 @@ async fn request_tls(
 ) -> Result<usize, &'static str> {
     let mut read_buf = vec![0u8; TLS_READ_BUF];
     let mut write_buf = vec![0u8; TLS_WRITE_BUF];
-    let mut config = TlsConfig::new().enable_rsa_signatures().with_alpn(&[b"http/1.1"]);
+    let mut config = TlsConfig::new().with_alpn(&[b"http/1.1"]);
     // RFC 6066 forbids literal IP addresses in SNI; send SNI for hostnames so reverse proxies route cleanly
     if server.ip.is_none() {
         config = config.with_server_name(&server.host);
     }
-    let mut tls = TlsConnection::new(socket, &mut read_buf, &mut write_buf);
-    with_timeout(
-        Duration::from_secs(TIMEOUT_S),
-        tls.open(TlsContext::new(&config, UnsecureProvider::new::<Aes128GcmSha256>(EspRng(Rng::new())))),
-    )
-    .await
-    .map_err(|_| "tls timeout")?
-    .map_err(|_| "tls handshake failed")?;
+    let mut tls: TlsConnection<_, Aes128GcmSha256> = TlsConnection::new(socket, &mut read_buf, &mut write_buf);
+    with_timeout(Duration::from_secs(TIMEOUT_S), Box::pin(tls.open(TlsContext::new(&config, InsecureNoVerify))))
+        .await
+        .map_err(|_| "tls timeout")?
+        .map_err(|_| "tls handshake failed")?;
 
     for slice in [head, body] {
         let mut rem = slice;
