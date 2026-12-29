@@ -31,6 +31,13 @@ Access and updates:
   header, chip ID and SHA-256 checksum, and by default wait up to 60 seconds for a physical
   press of the AtomS3 Lite button before switching slots. Disabling this confirmation also
   requires pressing the physical button.
+- Online updates must also carry a valid Ed25519 signature, and the station refuses a version
+  older than the one it runs. The release build signs the image with a key that only version
+  tags can use; the public key is `firmware/update-key.der`. Firmware 1.1.0 and older does not
+  check signatures, so the update from there to a newer version is not protected this way.
+- Manual uploads are not checked for a signature, so you can run firmware you built yourself.
+  What protects them is the button: with the confirmation turned off, anyone on your network
+  can install firmware.
 
 Credentials and data handling:
 
@@ -41,6 +48,7 @@ Credentials and data handling:
 - The station never polls for firmware updates in the background. Online update checks
   (`POST /api/update/check`) and downloads (`POST /api/update/install`) only run when you
   click the button in settings and fetch static files from `https://schnuecks.github.io/filagram/`
-  over TLS 1.3. Without Spoolman configured and without clicking check/install, the station
+  over TLS 1.3. The station does not verify the server's certificate, neither there nor for
+  Spoolman; for updates the signature takes its place. Without Spoolman configured and without clicking check/install, the station
   makes no outbound network connections. With Spoolman configured, it supports plain HTTP as
   well as HTTPS (TLS 1.3).

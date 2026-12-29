@@ -1389,6 +1389,7 @@ dependencies = [
 name = "espota"
 version = "1.1.0"
 dependencies = [
+ "ed25519-dalek",
  "sha2 0.10.9",
 ]
 

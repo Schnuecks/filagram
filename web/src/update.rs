@@ -274,6 +274,8 @@ fn error_text(error: Option<&str>) -> String {
             i18n::pick(i18n::U_ERR_BAD_FILE).into()
         }
         Some("bad_hash") => i18n::pick(i18n::U_ERR_HASH).into(),
+        Some("bad_signature") => i18n::pick(i18n::U_ERR_SIGNATURE).into(),
+        Some("older") => i18n::pick(i18n::U_ERR_OLDER).into(),
         Some("flash_failed" | "select_failed") => i18n::pick(i18n::U_ERR_FLASH).into(),
         Some("not_confirmed") => i18n::pick(i18n::U_ERR_TIMEOUT).into(),
         Some("connection_lost" | "stalled") => i18n::pick(i18n::U_ERR_LOST).into(),
