@@ -4,6 +4,11 @@
 //! "Check for update" (`POST /api/update/check`) or "Install" (`POST /api/update/install`) on the
 //! settings page. Both fetch static files from the GitHub Pages installer site (no redirects, no
 //! API rate limits) and stream the image straight through `espota` into the inactive OTA slot.
+//!
+//! The connection does not check the server's certificate: the station has no clock and no
+//! root store. What counts is the signature in front of the image, made with a key only the
+//! release build has (`install/sign.sh`). Without a valid one the new slot is never started,
+//! nor is an older version, whose signature stays valid forever.
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -21,7 +26,12 @@ use crate::{json, ota, settings};
 const UPDATE_HOST: &str = "schnuecks.github.io";
 const UPDATE_PORT: u16 = 443;
 const MANIFEST_PATH: &str = "/filagram/manifest.json";
-const APP_PATH: &str = "/filagram/app.bin";
+/// The signature followed by the app image; the plain `app.bin` next to it is for the browser
+/// installer and for stations up to 1.1.0.
+const UPDATE_PATH: &str = "/filagram/update.bin";
+/// Ed25519 public key as `openssl pkey -pubout -outform DER` writes it: 12 bytes that name the
+/// algorithm, then the key.
+const UPDATE_KEY: &[u8; 44] = include_bytes!("../update-key.der");
 
 const POLL_MS: u64 = 250;
 const DNS_TIMEOUT_S: u64 = 5;
@@ -79,6 +89,17 @@ async fn write_all_tls(
         .await
         .map_err(|_| "connection_lost")?
         .map_err(|_| "connection_lost")
+}
+
+/// Reads at least one byte.
+async fn read_some(
+    tls: &mut TlsConnection<'_, TcpSocket<'_>, Aes128GcmSha256>,
+    buf: &mut [u8],
+) -> Result<usize, &'static str> {
+    match with_timeout(Duration::from_secs(READ_TIMEOUT_S), tls.read(buf)).await {
+        Ok(Ok(n)) if n > 0 => Ok(n),
+        _ => Err("connection_lost"),
+    }
 }
 
 async fn run_check(stack: Stack<'static>) {
@@ -157,7 +178,7 @@ async fn fetch_manifest(stack: Stack<'static>) -> Result<alloc::string::String, 
 }
 
 async fn run_install(stack: Stack<'static>) {
-    line!("update: downloading https://{}{}", UPDATE_HOST, APP_PATH);
+    line!("update: downloading https://{}{}", UPDATE_HOST, UPDATE_PATH);
     if let Err(reason) = download_and_flash(stack).await {
         line!("update: download failed: {}", reason);
         ota::download_fail(reason);
@@ -191,7 +212,7 @@ async fn download_and_flash(stack: Stack<'static>) -> Result<(), &'static str> {
     let _ = write!(
         req,
         "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/octet-stream\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
-        APP_PATH, UPDATE_HOST
+        UPDATE_PATH, UPDATE_HOST
     );
     write_all_tls(&mut tls, req.as_bytes()).await?;
 
@@ -204,14 +225,7 @@ async fn download_and_flash(stack: Stack<'static>) -> Result<(), &'static str> {
         if len >= head_buf.len() {
             return Err("http_error");
         }
-        let n = with_timeout(Duration::from_secs(READ_TIMEOUT_S), tls.read(&mut head_buf[len..]))
-            .await
-            .map_err(|_| "connection_lost")?
-            .map_err(|_| "connection_lost")?;
-        if n == 0 {
-            return Err("connection_lost");
-        }
-        len += n;
+        len += read_some(&mut tls, &mut head_buf[len..]).await?;
     };
 
     let head = &head_buf[..head_end];
@@ -223,6 +237,17 @@ async fn download_and_flash(stack: Stack<'static>) -> Result<(), &'static str> {
         return Err("http_error");
     }
     let total = content_length(head).ok_or("http_error")?;
+    let total = total.checked_sub(espota::SIGNATURE_LEN).ok_or("bad_signature")?;
+
+    let image_at = head_end + 4 + espota::SIGNATURE_LEN;
+    while len < image_at {
+        if len >= head_buf.len() {
+            return Err("http_error");
+        }
+        len += read_some(&mut tls, &mut head_buf[len..]).await?;
+    }
+    let mut signature = [0u8; espota::SIGNATURE_LEN];
+    signature.copy_from_slice(&head_buf[head_end + 4..image_at]);
     ota::begin(total)?;
     line!("update: streaming {} bytes from {}", total, UPDATE_HOST);
 
@@ -232,7 +257,7 @@ async fn download_and_flash(stack: Stack<'static>) -> Result<(), &'static str> {
     let mut received = 0usize;
     let mut hash = espota::ImageHash::new();
 
-    let first = &head_buf[head_end + 4..len];
+    let first = &head_buf[image_at..len];
     let mut buf = vec![0u8; first.len().max(1024)];
     let mut pending = first.len().min(total);
     buf[..pending].copy_from_slice(&first[..pending]);
@@ -249,6 +274,9 @@ async fn download_and_flash(stack: Stack<'static>) -> Result<(), &'static str> {
             if fill == ota::SECTOR || received == total {
                 if index == 0 {
                     espota::check_header(&sector[..fill], espota::CHIP_ESP32S3)?;
+                    if espota::app_version(&sector[..fill]) < espota::parse_version(env!("CARGO_PKG_VERSION")) {
+                        return Err("older");
+                    }
                 }
                 hash.update(&sector[..fill]);
                 if !ota::write_sector(index, &sector[..fill]).await {
@@ -263,18 +291,18 @@ async fn download_and_flash(stack: Stack<'static>) -> Result<(), &'static str> {
             break;
         }
         let want = (total - received).min(1024);
-        pending = match with_timeout(Duration::from_secs(READ_TIMEOUT_S), tls.read(&mut buf[..want])).await {
-            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return Err("connection_lost"),
-            Ok(Ok(n)) => n,
-        };
+        pending = read_some(&mut tls, &mut buf[..want]).await?;
     }
 
     if let Ok(mut socket) = tls.close().await {
         socket.abort();
     }
-    if !hash.matches() {
-        return Err("bad_hash");
+    let hash = hash.finish().ok_or("bad_hash")?;
+    let (_, key) = UPDATE_KEY.split_last_chunk().unwrap();
+    if !espota::is_signed(key, &hash, &signature) {
+        return Err("bad_signature");
     }
+    line!("update: signature is valid");
     ota::download_done();
     let button = ota::complete(settings::update_open());
     line!("update: online image complete, {}", if button { "waiting for the button" } else { "switching" });

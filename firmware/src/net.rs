@@ -496,7 +496,7 @@ async fn receive_update(socket: &mut TcpSocket<'_>, head: &[u8], first: &[u8]) -
             Ok(n) => n,
         };
     }
-    if !hash.matches() {
+    if hash.finish().is_none() {
         crate::ota::fail("bad_hash");
         return update_error("400 Bad Request", "bad_hash");
     }

@@ -62,7 +62,7 @@ In **[ASSEMBLY.md](ASSEMBLY.md)** stehen der komplette Schritt-für-Schritt-Zusa
 * **Wiegen und speichern:** Spule auflegen, und die Oberfläche unter `http://filagram.local/` zeigt Bruttogewicht, verbleibendes Filament und Füllstand. Ein Klick schreibt `consumed_weight` auf den Tag zurück (nur geänderte Blöcke, mit vollständigem Rücklese-Abgleich).
 * **Eigene Spulen taggen:** Über ein Formular lassen sich leere ISO-15693-Tags vollständig nach OpenPrintTag beschreiben (Hersteller, Material, Typ, Farbe, Gewichte, Druck-/Betttemperatur, Dichte, Durchmesser) – mit gespeicherten Vorlagen und einer eingebauten Leerspulen-Tabelle aus SpoolmanDB. Eine leere Spule lässt sich auch direkt auf der Station abwiegen. Beim Ändern eines Tags mit demselben Filament wird nur überschrieben, was sich geändert hat; alle anderen Herstellerdaten bleiben erhalten.
 * **Läuft komplett eigenständig:** Alles oben braucht nur die Station und einen Browser im selben lokalen Netz. Die Rust/WASM-Oberfläche (in DE, EN, ES, FR, IT und NL samt eingebetteter Schriften) kommt direkt vom ESP32-S3 und lädt nichts von externen Servern.
-* **Browser-Setup & OTA-Updates über WLAN:** Flashen und WLAN-Einrichtung funktionieren direkt in Chrome, Edge oder Firefox (ab 151) ohne Entwicklungsumgebung. Spätere Updates lassen sich direkt auf der Einstellungsseite suchen und per Klick über WLAN installieren (nur auf Klick, kein Hintergrund-Polling) – oder offline per manuellem Upload (`filagram-app.bin`). Das Image landet im zweiten OTA-Slot, wird geprüft (Chip + SHA-256) und erst nach Druck auf die Taste am Gerät aktiviert. Nullpunkt, Kalibrierung und Einstellungen bleiben erhalten.
+* **Browser-Setup & OTA-Updates über WLAN:** Flashen und WLAN-Einrichtung funktionieren direkt in Chrome, Edge oder Firefox (ab 151) ohne Entwicklungsumgebung. Spätere Updates lassen sich direkt auf der Einstellungsseite suchen und per Klick über WLAN installieren (nur auf Klick, kein Hintergrund-Polling) – oder offline per manuellem Upload (`filagram-app.bin`). Das Image landet im zweiten OTA-Slot, wird geprüft (Chip + SHA-256, Online-Updates auch per Signatur) und erst nach Druck auf die Taste am Gerät aktiviert. Nullpunkt, Kalibrierung und Einstellungen bleiben erhalten.
 
 ## Optional: Spoolman
 
@@ -106,13 +106,13 @@ cargo run --example info -- dump.bin E0040108662F6FBC
 * `crates/openprinttag` – `no_std`-Decoder & -Encoder für OpenPrintTag (NFC-V, NDEF, CBOR, UUIDv5, `set_consumed_weight`, `encode_nfcv`); Feld- und Enum-Tabellen werden beim Build aus `spec/openprinttag` erzeugt.
 * `crates/m5scales` – `no_std`-I²C-Treiber für die M5Stack Mini Scales Unit (`U177`).
 * `crates/st25r3916` – `no_std`-I²C-Treiber für den ST25R3916-NFC-Leser (`U216`) im ISO-15693-Stream-Modus.
-* `crates/espota` – `no_std`-Prüfung von ESP-IDF-OTA-Header und SHA-256.
+* `crates/espota` – `no_std`-Prüfung von ESP-IDF-OTA-Header, SHA-256 und Signatur.
 * `crates/nau7802` – `no_std`-Treiber für den NAU7802-ADC.
 * `firmware` – Dual-Core-Firmware für den ESP32-S3 (Core 0: Waage, NFC, Flash, LED; Core 1: Embassy-WLAN, mDNS, HTTP-Server, Spoolman-Client, Improv). Wegen der Xtensa-Toolchain außerhalb des Cargo-Workspace.
 * `web` – Rust/WebAssembly-Weboberfläche, wird über `cargo xtask web` nach `firmware/web/` gebaut.
 * `xtask` – Build-Helfer (`cargo xtask web`, `cargo xtask empty-spools`).
 * `hardware` – Parametrisches OpenSCAD-Gehäuse (`station.scad`) und 3MF-Packer für Bambu Studio / OrcaSlicer (`make_3mf.py`).
-* `install` – Browser-Installer auf Basis von ESP Web Tools (`index.html`, `manifest.json`, `split.sh`).
+* `install` – Browser-Installer auf Basis von ESP Web Tools (`index.html`, `manifest.json`, `split.sh`) und `sign.sh` für Online-Updates.
 * `spec/openprinttag` – Eingebundene OpenPrintTag-Spezifikation und Testvektoren aus [prusa3d/OpenPrintTag](https://github.com/prusa3d/OpenPrintTag) (MIT).
 
 ## Rückmeldungen

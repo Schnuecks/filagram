@@ -37,7 +37,12 @@ pub fn tick(s: &JsValue) {
         },
     );
     set_text("s_ip", &text(s, "ip").unwrap_or_else(|| "–".into()));
-    set_text("s_version", &text(s, "version").unwrap_or_else(|| "–".into()));
+    let version = text(s, "version");
+    set_text("s_version", version.as_deref().unwrap_or("–"));
+    // Below the page without the commit, which the settings show
+    if let Some(release) = version.as_deref().and_then(|v| v.split('+').next()) {
+        set_text("a_version", &format!("Filagram {release}"));
+    }
     set_text("s_uptime", &duration(num(s, "uptime_s").unwrap_or(0.0)));
     if !DIRTY.get() {
         set_value("s_spoolman", &text(&settings, "spoolman").unwrap_or_default());

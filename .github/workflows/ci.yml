@@ -181,10 +181,37 @@ jobs:
           path: projects
           retention-days: 14
 
+  sign:
+    # On a version tag: sign the app image for the online update of the stations. The key is a
+    # secret of the environment "signing", which only version tags may use, and this job
+    # compiles nothing
+    needs: [firmware]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment: signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: filagram-installer
+          path: installer
+      - name: Sign
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          (umask 077; printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/key.pem")
+          install/sign.sh "$RUNNER_TEMP/key.pem" installer/app.bin update.bin
+          rm "$RUNNER_TEMP/key.pem"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: filagram-update
+          path: update.bin
+          retention-days: 14
+
   release:
     # On a version tag: publish the flash image and the printable parts as a GitHub release,
     # so builders download ready STL files instead of installing OpenSCAD
-    needs: [firmware, models, projects]
+    needs: [firmware, models, projects, sign]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -212,8 +239,9 @@ jobs:
             --title "Filagram ${GITHUB_REF_NAME#v}" --generate-notes release/*
 
   pages:
-    # On a version tag: publish the browser installer (ESP Web Tools + latest firmware) to GitHub Pages
-    needs: [firmware]
+    # On a version tag: publish the browser installer (ESP Web Tools + latest firmware) and the
+    # signed update for the stations to GitHub Pages
+    needs: [firmware, sign]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -226,6 +254,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: filagram-installer
+          path: installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: filagram-update
           path: installer
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

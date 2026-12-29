@@ -6,11 +6,14 @@
 //!   the app description, which only apps have.
 //! * [`ImageHash`] hashes an image while it streams in and compares the SHA-256 the build
 //!   appends as its last 32 bytes.
+//! * [`is_signed`] checks the Ed25519 signature a published update carries in front of the
+//!   image, [`app_version`] reads the version out of the image, so an older one is noticed.
 //! * [`select`] works out the OTA data entry that makes the bootloader start a given OTA slot,
 //!   and in which of the two copies it goes.
 
 #![no_std]
 
+use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 /// First byte of every ESP32 app image.
@@ -26,6 +29,14 @@ pub const APP_DESC_MAGIC: u32 = 0xABCD_5432;
 pub const ENTRY_LEN: usize = 32;
 /// Offset of the second copy in the OTA data partition.
 pub const SECOND_ENTRY_OFFSET: u32 = 0x1000;
+
+/// Length of the signature in front of the image in a signed update.
+pub const SIGNATURE_LEN: usize = 64;
+/// Stands before the hash in the signed message, so a signature made for anything else never
+/// passes for one of a firmware.
+const SIGNED_CONTEXT: &[u8; 20] = b"filagram-firmware-v1";
+/// Where the app description holds the version, as text that ends with a zero byte.
+const VERSION: core::ops::Range<usize> = 48..80;
 
 /// Checks the header of an app image for `chip`.
 pub fn check_header(header: &[u8], chip: u16) -> Result<(), &'static str> {
@@ -86,10 +97,33 @@ impl ImageHash {
         self.tail_len += data.len();
     }
 
-    /// Whether the image ended with the SHA-256 of what came before.
-    pub fn matches(self) -> bool {
-        self.tail_len == 32 && self.sha.finalize().as_slice() == self.tail
+    /// The SHA-256 of the image, if the image ended with it.
+    pub fn finish(self) -> Option<[u8; 32]> {
+        (self.tail_len == 32 && self.sha.finalize().as_slice() == self.tail).then_some(self.tail)
     }
+}
+
+/// Whether `signature` is the one of the owner of the Ed25519 `key` for the image with this
+/// `hash` (from [`ImageHash::finish`]).
+pub fn is_signed(key: &[u8; 32], hash: &[u8; 32], signature: &[u8; SIGNATURE_LEN]) -> bool {
+    let mut message = [0u8; SIGNED_CONTEXT.len() + 32];
+    message[..SIGNED_CONTEXT.len()].copy_from_slice(SIGNED_CONTEXT);
+    message[SIGNED_CONTEXT.len()..].copy_from_slice(hash);
+    VerifyingKey::from_bytes(key)
+        .is_ok_and(|key| key.verify_strict(&message, &Signature::from_bytes(signature)).is_ok())
+}
+
+/// The version in the app description at the start of an image, to compare with another one.
+pub fn app_version(image: &[u8]) -> Option<(u32, u32, u32)> {
+    let text = image.get(VERSION)?.split(|&b| b == 0).next()?;
+    parse_version(core::str::from_utf8(text).ok()?)
+}
+
+/// `1.2.3` with or without a suffix after `-` or `+`.
+pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = text.split(['-', '+']).next()?.split('.').map(|p| p.parse().ok());
+    let version = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(version)
 }
 
 /// CRC-32 the bootloader checks the sequence number with (`esp_rom_crc32_le(UINT32_MAX, …)`).
@@ -213,6 +247,22 @@ mod tests {
     }
 
     #[test]
+    fn versions() {
+        assert_eq!(parse_version("1.10.0"), Some((1, 10, 0)));
+        assert_eq!(parse_version("1.2.3+ab5871b-dirty"), Some((1, 2, 3)));
+        for bad in ["", "1.2", "1.2.3.4", "1.x.3", "v1.2.3"] {
+            assert_eq!(parse_version(bad), None, "{bad}");
+        }
+        assert!(parse_version("1.10.0") > parse_version("1.9.9"));
+
+        let mut image = [0u8; 256];
+        image[48..53].copy_from_slice(b"1.2.0");
+        assert_eq!(app_version(&image), Some((1, 2, 0)));
+        assert_eq!(app_version(&image[..60]), None);
+        assert_eq!(app_version(&[0xFF; 256]), None);
+    }
+
+    #[test]
     fn hash_over_pieces() {
         let body: [u8; 100] = core::array::from_fn(|i| i as u8);
         let digest = Sha256::digest(body);
@@ -224,14 +274,14 @@ mod tests {
             for chunk in image.chunks(piece) {
                 h.update(chunk);
             }
-            assert!(h.matches(), "piece size {piece}");
+            assert_eq!(h.finish().as_ref(), Some(digest.as_ref()), "piece size {piece}");
         }
         image[5] ^= 1;
         let mut h = ImageHash::new();
         h.update(&image);
-        assert!(!h.matches());
+        assert_eq!(h.finish(), None);
         let mut h = ImageHash::new();
         h.update(&image[..20]);
-        assert!(!h.matches());
+        assert_eq!(h.finish(), None);
     }
 }

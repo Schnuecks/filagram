@@ -386,6 +386,17 @@ pub fn apply_dom() {
         "i_lbl_confirm",
         pick(["Bestätigung", "Confirmation", "Confirmación", "Confirmation", "Conferma", "Bevestiging"]),
     );
+    set_text(
+        "i_source",
+        pick([
+            "Quellcode auf GitHub",
+            "Source code on GitHub",
+            "Código fuente en GitHub",
+            "Code source sur GitHub",
+            "Codice sorgente su GitHub",
+            "Broncode op GitHub",
+        ]),
+    );
 
     // Hints containing inline <code> or <a>
     el("i_station_hint").set_inner_html(pick([
@@ -1774,6 +1785,22 @@ pub const U_ERR_HASH: [&str; 6] = [
     "Fichier corrompu (somme de contrôle invalide). Rien n’a changé.",
     "File danneggiato (checksum non valido). Nessuna modifica.",
     "Bestand beschadigd (controlesom klopt niet). Niets gewijzigd.",
+];
+pub const U_ERR_SIGNATURE: [&str; 6] = [
+    "Signatur ungültig: Diese Firmware stammt nicht von Filagram. Update verworfen, nichts geändert.",
+    "Invalid signature: this firmware is not from Filagram. Update discarded, nothing changed.",
+    "Firma no válida: este firmware no es de Filagram. Actualización descartada, sin cambios.",
+    "Signature invalide : ce firmware ne vient pas de Filagram. Mise à jour annulée, rien n’a changé.",
+    "Firma non valida: questo firmware non è di Filagram. Aggiornamento annullato, nessuna modifica.",
+    "Ongeldige handtekening: deze firmware komt niet van Filagram. Update afgebroken, niets gewijzigd.",
+];
+pub const U_ERR_OLDER: [&str; 6] = [
+    "Die veröffentlichte Version ist älter als die laufende. Zum Zurückgehen filagram-app.bin hochladen.",
+    "The published version is older than the running one. To go back, upload filagram-app.bin.",
+    "La versión publicada es anterior a la actual. Para volver atrás, sube filagram-app.bin.",
+    "La version publiée est plus ancienne que l’actuelle. Pour revenir en arrière, envoyez filagram-app.bin.",
+    "La versione pubblicata è più vecchia di quella attuale. Per tornare indietro, carica filagram-app.bin.",
+    "De gepubliceerde versie is ouder dan de huidige. Upload filagram-app.bin om terug te gaan.",
 ];
 pub const U_ERR_FLASH: [&str; 6] = [
     "Schreiben in den Flash fehlgeschlagen. Die bisherige Firmware läuft weiter.",
