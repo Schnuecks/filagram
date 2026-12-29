@@ -117,7 +117,7 @@ pub fn apply_dom() {
     }
     crate::form::set_value("lang", lang.code());
 
-    let texts: [(&str, [&str; 6]); 38] = [
+    let texts: [(&str, [&str; 6]); 39] = [
         (
             "i_gross",
             [
@@ -282,6 +282,7 @@ pub fn apply_dom() {
         ("i_sec_station", ["Station", "Station", "Estación", "Station", "Stazione", "Station"]),
         ("i_lbl_wifi", ["WLAN", "Wi-Fi", "Wi-Fi", "Wi-Fi", "Wi-Fi", "Wifi"]),
         ("i_lbl_ip", ["IP-Adresse", "IP address", "Dirección IP", "Adresse IP", "Indirizzo IP", "IP-adres"]),
+        ("i_lbl_uptime", ["Läuft seit", "Uptime", "Activa desde hace", "Active depuis", "Attiva da", "Actief sinds"]),
         (
             "i_sm_fold",
             [
@@ -653,6 +654,22 @@ pub const TARE_NOT_STORED: [&str; 6] = [
     "Zero impostato, ma non salvato.",
     "Nulpunt gezet, maar niet opgeslagen.",
 ];
+pub const TARE_TAG: [&str; 6] = [
+    "Nullpunkt nicht gesetzt: Auf dem Teller liegt eine Spule.",
+    "Zero not set: there is a spool on the plate.",
+    "Cero no ajustado: hay una bobina en el plato.",
+    "Zéro non défini : une bobine est sur le plateau.",
+    "Zero non impostato: c’è una bobina sul piatto.",
+    "Nulpunt niet gezet: er ligt een spoel op het plateau.",
+];
+pub const TARE_UNSTEADY: [&str; 6] = [
+    "Nullpunkt nicht gesetzt: Die Waage wurde nicht ruhig.",
+    "Zero not set: the scale did not settle.",
+    "Cero no ajustado: la báscula no se estabilizó.",
+    "Zéro non défini : la balance ne s’est pas stabilisée.",
+    "Zero non impostato: la bilancia non si è stabilizzata.",
+    "Nulpunt niet gezet: de weegschaal werd niet rustig.",
+];
 pub const TARE_CONFIRM: [&str; 6] = [
     "Teller leer? Das aktuelle Gewicht wird zum Nullpunkt.",
     "Plate empty? The current reading becomes zero.",
@@ -718,18 +735,42 @@ pub const NOT_SETTLED: [&str; 6] = [
     "De weegschaal werd niet rustig. Raakt je hand de spoel nog aan?",
 ];
 
-// Footer & Spoolman lookup
-pub const FOOT_STATUS: [&str; 6] = [
-    "NFC {0} · Laufzeit {1} min",
-    "NFC {0} · uptime {1} min",
-    "NFC {0} · activo {1} min",
-    "NFC {0} · actif {1} min",
-    "NFC {0} · attivo {1} min",
-    "NFC {0} · actief {1} min",
+// Header, faults & Spoolman lookup
+pub const STATE_READY: [&str; 6] = ["Bereit", "Ready", "Lista", "Prête", "Pronta", "Gereed"];
+pub const STATE_ERROR: [&str; 6] = ["Fehler", "Error", "Error", "Erreur", "Errore", "Fout"];
+pub const DAYS: [&str; 6] = ["{0} Tage", "{0} days", "{0} días", "{0} jours", "{0} giorni", "{0} dagen"];
+pub const SCALE_MISSING: [&str; 6] = [
+    "Die Waage antwortet nicht. Kabel zur Waage prüfen.",
+    "The scale does not answer. Check its cable.",
+    "La báscula no responde. Revisa su cable.",
+    "La balance ne répond pas. Vérifiez son câble.",
+    "La bilancia non risponde. Controlla il cavo.",
+    "De weegschaal antwoordt niet. Controleer de kabel.",
 ];
-pub const NFC_READY: [&str; 6] = ["bereit", "ready", "listo", "prêt", "pronto", "gereed"];
-pub const NFC_UNAVAIL: [&str; 6] =
-    ["nicht verfügbar", "unavailable", "no disponible", "indisponible", "non disponibile", "niet beschikbaar"];
+pub const NFC_MISSING: [&str; 6] = [
+    "NFC-Leser nicht gefunden. Kabel prüfen, dann die Station neu starten.",
+    "NFC reader not found. Check its cable, then restart the station.",
+    "Lector NFC no encontrado. Revisa el cable y reinicia la estación.",
+    "Lecteur NFC introuvable. Vérifiez le câble, puis redémarrez la station.",
+    "Lettore NFC non trovato. Controlla il cavo, poi riavvia la stazione.",
+    "NFC-lezer niet gevonden. Controleer de kabel en herstart het station.",
+];
+pub const BELOW_ZERO: [&str; 6] = [
+    "Weit unter null: Teller leeren und Nullpunkt neu setzen.",
+    "Far below zero: empty the plate and set the zero again.",
+    "Muy por debajo de cero: vacía el plato y vuelve a poner a cero.",
+    "Très en dessous de zéro : videz le plateau et refaites la tare.",
+    "Molto sotto lo zero: svuota il piatto e azzera di nuovo.",
+    "Ver onder nul: maak het plateau leeg en zet het nulpunt opnieuw.",
+];
+pub const RESTARTED: [&str; 6] = [
+    "Die Station wurde neu gestartet. Bitte prüfen und noch einmal.",
+    "The station restarted. Please check and try again.",
+    "La estación se ha reiniciado. Compruébalo e inténtalo de nuevo.",
+    "La station a redémarré. Vérifiez et réessayez.",
+    "La stazione si è riavviata. Controlla e riprova.",
+    "Het station is herstart. Controleer en probeer opnieuw.",
+];
 pub const SPOOL_NUM: [&str; 6] =
     ["Spule #{0}", "Spool #{0}", "Bobina #{0}", "Bobine #{0}", "Bobina #{0}", "Spoel #{0}"];
 pub const SM_UNLINKED: [&str; 6] = [
@@ -1216,6 +1257,38 @@ pub const F_OVERWRITE_Q: [&str; 6] = [
     "Réécrire le tag ?\n\n{0}\n\nLes données actuelles du tag seront écrasées.",
     "Riscrivere il tag?\n\n{0}\n\nI dati attualmente sul tag verranno sovrascritti.",
     "Tag opnieuw beschrijven?\n\n{0}\n\nBestaande gegevens op de tag worden overschreven.",
+];
+pub const F_CHANGE_Q: [&str; 6] = [
+    "Tag ändern?\n\n{0}\n\nWas das Formular nicht enthält, bleibt auf dem Tag.",
+    "Change the tag?\n\n{0}\n\nWhatever the form does not contain stays on the tag.",
+    "¿Cambiar la etiqueta?\n\n{0}\n\nLo que no está en el formulario se conserva en la etiqueta.",
+    "Modifier le tag ?\n\n{0}\n\nCe que le formulaire ne contient pas reste sur le tag.",
+    "Modificare il tag?\n\n{0}\n\nCiò che il modulo non contiene resta sul tag.",
+    "Tag wijzigen?\n\n{0}\n\nWat niet in het formulier staat, blijft op de tag.",
+];
+pub const F_REPLACE_Q: [&str; 6] = [
+    "Tag neu beschreiben?\n\n{0}\n\nDas ist ein anderes Filament: Alle bisherigen Daten auf dem Tag werden ersetzt.",
+    "Write new tag data?\n\n{0}\n\nThis is a different filament: all existing data on the tag will be replaced.",
+    "¿Grabar la etiqueta de nuevo?\n\n{0}\n\nEs otro filamento: se reemplazarán todos los datos actuales de la etiqueta.",
+    "Réécrire le tag ?\n\n{0}\n\nC’est un autre filament : toutes les données actuelles du tag seront remplacées.",
+    "Riscrivere il tag?\n\n{0}\n\nÈ un altro filamento: tutti i dati attuali sul tag verranno sostituiti.",
+    "Tag opnieuw beschrijven?\n\n{0}\n\nDit is een ander filament: alle bestaande gegevens op de tag worden vervangen.",
+];
+pub const F_OTHER_SPOOL: [&str; 6] = [
+    "Im Formular stehen noch die Daten einer anderen Spule.",
+    "The form still holds the data of another spool.",
+    "El formulario aún contiene los datos de otra bobina.",
+    "Le formulaire contient encore les données d’une autre bobine.",
+    "Il modulo contiene ancora i dati di un’altra bobina.",
+    "In het formulier staan nog de gegevens van een andere spoel.",
+];
+pub const P_OTHER_TAG: [&str; 6] = [
+    "Nicht geschrieben: Auf der Waage liegt inzwischen eine andere Spule.",
+    "Not written: another spool is on the scale by now.",
+    "No grabado: ahora hay otra bobina en la báscula.",
+    "Non écrit : une autre bobine est désormais sur la balance.",
+    "Non scritto: ora sulla bilancia c’è un’altra bobina.",
+    "Niet geschreven: er ligt inmiddels een andere spoel op de weegschaal.",
 ];
 pub const F_WRITING: [&str; 6] = [
     "Wird geschrieben … Spule nicht bewegen.",
@@ -1765,6 +1838,6 @@ mod tests {
         set_lang(Lang::De);
         assert_eq!(fmt1(BADGE_MINUS, "42"), "−42 g seit Tag-Stand");
         set_lang(Lang::Nl);
-        assert_eq!(fmt2(FOOT_STATUS, pick(NFC_READY), "5"), "NFC gereed · actief 5 min");
+        assert_eq!(fmt3(NOTE_PCT_OF, "81", "1000", ""), "81 % van 1000 g");
     }
 }
