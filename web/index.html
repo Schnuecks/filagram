@@ -390,6 +390,9 @@ code {
 .buttons .spacer { margin-right: auto; }
 .hint { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 .hint:empty { display: none; }
+footer { margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.6; text-align: center; }
+footer a { color: var(--muted); font-weight: 400; text-decoration: underline; }
+footer a:hover { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -555,6 +558,11 @@ code {
     </div>
   </div>
 </details>
+<footer>
+  <span id="a_version">Filagram</span> ·
+  <a href="https://github.com/Schnuecks/filagram" target="_blank" rel="noopener" id="i_source">Source code on GitHub</a> ·
+  <a href="https://github.com/Schnuecks/filagram/blob/main/LICENSE" target="_blank" rel="noopener license">AGPL-3.0</a>
+</footer>
 </main>
 <script type="module">import init from "./app.js"; init();</script>
 </body>

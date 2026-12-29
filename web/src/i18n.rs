@@ -386,6 +386,17 @@ pub fn apply_dom() {
         "i_lbl_confirm",
         pick(["Bestätigung", "Confirmation", "Confirmación", "Confirmation", "Conferma", "Bevestiging"]),
     );
+    set_text(
+        "i_source",
+        pick([
+            "Quellcode auf GitHub",
+            "Source code on GitHub",
+            "Código fuente en GitHub",
+            "Code source sur GitHub",
+            "Codice sorgente su GitHub",
+            "Broncode op GitHub",
+        ]),
+    );
 
     // Hints containing inline <code> or <a>
     el("i_station_hint").set_inner_html(pick([
