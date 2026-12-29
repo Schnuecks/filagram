@@ -58,9 +58,12 @@ pub fn tick(s: &JsValue) {
             el("u_install").set_hidden(true);
         }
         (Some("ready"), Some(rv)) => {
-            let same = version.as_deref() == Some(rv);
-            if same {
+            let running = version.as_deref().unwrap_or_default();
+            if running == rv {
                 set_text("u_remote", &i18n::fmt1(i18n::U_UP_TO_DATE, rv));
+                el("u_install").set_hidden(true);
+            } else if older(rv, running) {
+                set_text("u_remote", &i18n::fmt1(i18n::U_NONE_NEWER, rv));
                 el("u_install").set_hidden(true);
             } else {
                 set_text("u_remote", &i18n::fmt1(i18n::U_AVAILABLE, rv));
@@ -138,6 +141,14 @@ pub fn tick(s: &JsValue) {
             set_text("u_note", i18n::pick(i18n::U_DOWNLOADING));
         }
         _ => {}
+    }
+}
+
+/// Whether `published` is an older release than `running`; the station refuses to install one.
+fn older(published: &str, running: &str) -> bool {
+    match (espota::parse_version(published), espota::parse_version(running)) {
+        (Some(published), Some(running)) => published < running,
+        _ => false,
     }
 }
 
@@ -298,4 +309,19 @@ fn upload_button() -> HtmlButtonElement {
 
 fn toggle_button() -> HtmlButtonElement {
     el("u_toggle").unchecked_into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::older;
+
+    #[test]
+    fn only_a_lower_release_is_older() {
+        assert!(older("1.1.0+ab5871b", "1.2.0+b6a92c3"));
+        assert!(older("1.9.0", "1.10.0"));
+        assert!(!older("1.2.0+b6a92c3", "1.1.0+ab5871b"));
+        // Another build of the same release, or a version nobody can compare, is still offered
+        assert!(!older("1.2.0+b6a92c3", "1.2.0+2438936-dirty"));
+        assert!(!older("1.2.0", ""));
+    }
 }

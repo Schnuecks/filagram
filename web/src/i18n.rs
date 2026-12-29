@@ -1584,6 +1584,14 @@ pub const U_UP_TO_DATE: [&str; 6] =
     ["Aktuell ({0})", "Up to date ({0})", "Al día ({0})", "À jour ({0})", "Aggiornato ({0})", "Actueel ({0})"];
 pub const U_AVAILABLE: [&str; 6] =
     ["Verfügbar: {0}", "Available: {0}", "Disponible: {0}", "Disponible : {0}", "Disponibile: {0}", "Beschikbaar: {0}"];
+pub const U_NONE_NEWER: [&str; 6] = [
+    "Keine neuere Version (veröffentlicht: {0})",
+    "No newer version (published: {0})",
+    "No hay versión más nueva (publicada: {0})",
+    "Pas de version plus récente (publiée : {0})",
+    "Nessuna versione più recente (pubblicata: {0})",
+    "Geen nieuwere versie (gepubliceerd: {0})",
+];
 pub const U_INSTALL_Q: [&str; 6] = [
     "Firmware {0} herunterladen und installieren?\n\nEinstellungen, Nullpunkt und Kalibrierung bleiben erhalten.",
     "Download and install firmware {0}?\n\nSettings, zero point and calibration will be preserved.",
