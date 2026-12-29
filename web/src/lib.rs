@@ -18,16 +18,29 @@ use std::fmt::Write as _;
 use js_sys::{Promise, Reflect};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{HtmlButtonElement, HtmlElement, RequestCache, RequestInit, Response};
+use web_sys::{AbortController, HtmlButtonElement, HtmlElement, RequestCache, RequestInit, Response};
 
 const POLL_MS: i32 = 1000;
 /// The shown weight changes only once the reading is this far from it.
 const HYSTERESIS_G: f64 = 0.7;
 /// Maximum spread in grams accepted as steady for writing to a tag.
 const WRITE_STEADY_G: f64 = 2.0;
+/// This far below zero the zero itself is wrong, taken with something on the plate.
+const BELOW_ZERO_G: f64 = -20.0;
+/// The station answers within a fraction of a second; one switched off never does.
+const REQUEST_TIMEOUT_MS: i32 = 4000;
+/// Without an answer for this long the values on the page count as old.
+const OFFLINE_AFTER_MS: f64 = 3500.0;
+/// Set while a request is on its way, instead of the number of the last result before it.
+/// No result is above it, so none is taken for the answer.
+pub(crate) const ASKING: f64 = f64::INFINITY;
 const FAST_WRITE_KEY: &str = "spoolstation_fastwrite";
 
 thread_local! {
+    /// Browser time of the last answer to a status request.
+    static LAST_OK: Cell<Option<f64>> = const { Cell::new(None) };
+    /// Uptime in the last status; a lower one means that the station restarted.
+    static LAST_UPTIME: Cell<Option<f64>> = const { Cell::new(None) };
     /// Whole grams on display.
     static SHOWN: Cell<Option<f64>> = const { Cell::new(None) };
     /// Uptime when the zero was requested; a zero taken at or after it answers the request.
@@ -66,20 +79,75 @@ pub fn start() {
     update::start();
     spawn_local(async {
         loop {
-            if tick().await.is_err() {
-                set_text("foot", i18n::pick(i18n::NO_CONNECTION));
+            let answered = tick().await.is_ok();
+            let now = js_sys::Date::now();
+            if answered {
+                LAST_OK.set(Some(now));
+            } else if LAST_OK.get().is_none_or(|at| now - at > OFFLINE_AFTER_MS) {
+                show_offline();
             }
             sleep(POLL_MS).await;
         }
     });
 }
 
+/// Without the station the values on the page are old and its buttons do nothing.
+fn show_offline() {
+    body().set_class_name("offline");
+    show_state("err", "Offline");
+    set_text("scalenote", i18n::pick(i18n::NO_CONNECTION));
+    for id in ["tare", "write", "f_link", "f_weigh", "f_fromscale", "f_write", "s_calibrate"] {
+        el(id).unchecked_into::<HtmlButtonElement>().set_disabled(true);
+    }
+}
+
+/// The state of the station in the header, with a dot of class `dot`.
+fn show_state(dot: &str, state: &str) {
+    el("foot").set_inner_html(&format!(r#"<span class="dot {dot}"></span>{state}"#));
+}
+
+/// After a restart the station counts its results from zero again, so requests still open
+/// get no answer any more.
+fn forget_requests() {
+    if TARE_FROM.take().is_some() {
+        set_text("tarenote", i18n::pick(i18n::RESTARTED));
+    }
+    if WRITE_FROM.take().is_some() || MEASURE_FOR.take().is_some() {
+        set_text("writenote", i18n::pick(i18n::RESTARTED));
+        set_text("spoolmannote", "");
+    }
+    form::forget_requests();
+    settings::forget_requests();
+}
+
 async fn tick() -> Result<(), JsValue> {
     let s = fetch_json("/api/status", "GET").await?;
+    body().set_class_name("");
+    let uptime = num(&s, "uptime_s");
+    if let Some((now, before)) = uptime.zip(LAST_UPTIME.replace(uptime))
+        && now < before
+    {
+        forget_requests();
+    }
+    let scale_ready = get(&s, "scale_ready").as_bool() == Some(true);
+    let nfc_ready = get(&s, "nfc_ready").as_bool() == Some(true);
+    if scale_ready && nfc_ready {
+        show_state("ok", i18n::pick(i18n::STATE_READY));
+    } else {
+        show_state("err", i18n::pick(i18n::STATE_ERROR));
+    }
     let weight = num(&s, "weight_g");
     let w = steady(weight);
     set_text("weight", &grams(w));
     let settled = get(&s, "settled").as_bool() == Some(true);
+    set_text(
+        "scalenote",
+        match weight {
+            _ if !scale_ready => i18n::pick(i18n::SCALE_MISSING),
+            Some(w) if settled && w < BELOW_ZERO_G => i18n::pick(i18n::BELOW_ZERO),
+            _ => "",
+        },
+    );
     el("spread").set_inner_html(&match (weight, num(&s, "spread_g")) {
         (Some(_), Some(spread)) if settled => {
             format!(r#"<span class="dot ok"></span>{}"#, i18n::fmt1(i18n::SPREAD_STEADY, &format!("{spread:.1}")))
@@ -99,6 +167,9 @@ async fn tick() -> Result<(), JsValue> {
     let rewritten = PROGRAM_SEEN.replace(program_seq).is_some_and(|seen| program_seq != Some(seen));
     if rewritten || NOTES_FOR.with_borrow(|t| t != &tag) {
         NOTES_FOR.set(tag.clone());
+        if TARE_FROM.get().is_none() {
+            set_text("tarenote", "");
+        }
         if WRITE_FROM.get().is_none() && MEASURE_FOR.get().is_none() {
             set_text("writenote", "");
             set_text("spoolmannote", "");
@@ -117,7 +188,7 @@ async fn tick() -> Result<(), JsValue> {
     let p = get(&s, "spool");
     if p.is_object() {
         let raw_color = text(&p, "color");
-        let hex_color = raw_color.as_deref().and_then(valid_hex_color);
+        show_swatch(raw_color.as_deref().and_then(valid_hex_color))?;
         let color = raw_color
             .as_deref()
             .map(|c| format!(r#"<span class="swatch" style="background:{}"></span>{}"#, esc(prefix(c, 7)), esc(c)));
@@ -175,9 +246,7 @@ async fn tick() -> Result<(), JsValue> {
             (Some(f), Some(full)) if full != 0.0 => (f / full * 100.0).clamp(0.0, 100.0),
             _ => 0.0,
         };
-        let bar = el("bar");
-        bar.style().set_property("width", &format!("{percent}%"))?;
-        bar.style().set_property("background", hex_color.unwrap_or("var(--accent)"))?;
+        el("bar").style().set_property("width", &format!("{percent}%"))?;
 
         let delta_el = el("delta");
         match (filament, tag_remaining) {
@@ -202,6 +271,8 @@ async fn tick() -> Result<(), JsValue> {
         set_text(
             "filamentnote",
             &match (filament, full) {
+                // The scale card says what is wrong
+                _ if w.is_none() => String::new(),
                 (None, _) => i18n::pick(i18n::NOTE_NO_CONTAINER).into(),
                 (Some(f), _) if f < -20.0 => i18n::pick(i18n::NOTE_BELOW_CONTAINER).into(),
                 (Some(_), Some(full)) if full != 0.0 => {
@@ -215,12 +286,17 @@ async fn tick() -> Result<(), JsValue> {
         set_text("filament", "–");
         set_text("emptynote", "");
         el("delta").set_hidden(true);
-        let bar = el("bar");
-        bar.style().set_property("width", "0")?;
-        bar.style().set_property("background", "var(--accent)")?;
+        el("bar").style().set_property("width", "0")?;
+        show_swatch(None)?;
         set_text(
             "filamentnote",
-            if tag.is_some() { i18n::pick(i18n::NOTE_BLANK_TAG) } else { i18n::pick(i18n::NOTE_NO_SPOOL) },
+            match tag {
+                Some(_) => i18n::pick(i18n::NOTE_BLANK_TAG),
+                None if nfc_ready => i18n::pick(i18n::NOTE_NO_SPOOL),
+                // The reader starts after the scale was found
+                None if !scale_ready => "",
+                None => i18n::pick(i18n::NFC_MISSING),
+            },
         );
     }
     // A tag without spool data needs writing first; saving a weight comes after that
@@ -236,18 +312,17 @@ async fn tick() -> Result<(), JsValue> {
             Some(lookup_text(text(&sm, "lookup").as_deref(), num(&sm, "spool_id"), spoolman_url.as_deref())),
         );
     }
-    SPOOLMAN_READY.set(configured && tag.is_some());
+    SPOOLMAN_READY.set(configured && tag.is_some() && weight.is_some());
     el("spool").set_inner_html(&rows);
 
     let last = get(&s, "last_tare");
     if let (Some(at), Some(from)) = (num(&last, "uptime_s"), TARE_FROM.get())
         && at >= from
     {
-        let stored = get(&last, "stored").as_bool() == Some(true);
-        set_text("tarenote", if stored { i18n::pick(i18n::TARE_OK) } else { i18n::pick(i18n::TARE_NOT_STORED) });
-        button().set_disabled(false);
+        set_text("tarenote", tare_note(text(&last, "result").as_deref()));
         TARE_FROM.set(None);
     }
+    button().set_disabled(TARE_FROM.get().is_some() || !scale_ready);
 
     let last = get(&s, "last_write");
     if let Some(from) = WRITE_FROM.get()
@@ -290,25 +365,23 @@ async fn tick() -> Result<(), JsValue> {
     }
     settings::tick(&s);
     update::tick(&s);
-
-    let ready = get(&s, "nfc_ready").as_bool() == Some(true);
-    let minutes = (num(&s, "uptime_s").unwrap_or(0.0) / 60.0).floor();
-    set_text(
-        "foot",
-        &i18n::fmt2(
-            i18n::FOOT_STATUS,
-            if ready { i18n::pick(i18n::NFC_READY) } else { i18n::pick(i18n::NFC_UNAVAIL) },
-            &format!("{minutes}"),
-        ),
-    );
     Ok(())
 }
 
 async fn tare() {
+    if TARE_FROM.get().is_some() {
+        return;
+    }
+    // The station refuses this too; here it needs no question first
+    if NOTES_FOR.with_borrow(Option::is_some) {
+        set_text("tarenote", i18n::pick(i18n::TARE_TAG));
+        return;
+    }
     let window = web_sys::window().unwrap();
     if !window.confirm_with_message(i18n::pick(i18n::TARE_CONFIRM)).unwrap_or(false) {
         return;
     }
+    TARE_FROM.set(Some(ASKING));
     button().set_disabled(true);
     set_text("tarenote", i18n::pick(i18n::TARE_BUSY));
     let request = async {
@@ -318,12 +391,14 @@ async fn tare() {
     };
     if request.await.is_err() {
         set_text("tarenote", i18n::pick(i18n::NO_CONNECTION));
-        button().set_disabled(false);
         TARE_FROM.set(None);
     }
 }
 
 async fn write() {
+    if WRITE_FROM.get().is_some() || MEASURE_FOR.get().is_some() {
+        return;
+    }
     let to_tag = WRITABLE.get().is_some();
     let question = match (WRITABLE.get(), SPOOLMAN_READY.get()) {
         (Some(f), true) => i18n::fmt1(i18n::WRITE_CONFIRM_BOTH, &grams(Some(f))),
@@ -337,12 +412,13 @@ async fn write() {
             return;
         }
     }
+    // From here on, or a second click while the weight settles would save once more
+    WRITE_FROM.set(Some(ASKING));
     write_button().set_disabled(true);
     set_text("spoolmannote", "");
-    MEASURE_FOR.set(None);
     // A hand that just let go of the spool still moves it a little: wait for a settled weight
     if wait_settled("writenote").await.is_none() {
-        write_button().set_disabled(false);
+        WRITE_FROM.set(None);
         return;
     }
     set_text("writenote", i18n::pick(i18n::WRITE_BUSY));
@@ -478,6 +554,17 @@ fn measure_note(result: Option<&str>, remaining: Option<f64>) -> String {
     }
 }
 
+/// What the station answered to setting the zero, in words.
+fn tare_note(result: Option<&str>) -> &'static str {
+    i18n::pick(match result {
+        Some("stored") => i18n::TARE_OK,
+        Some("tag_on_plate") => i18n::TARE_TAG,
+        Some("unsteady") => i18n::TARE_UNSTEADY,
+        Some("no_scale") => i18n::SCALE_MISSING,
+        _ => i18n::TARE_NOT_STORED,
+    })
+}
+
 /// What the station answered to a write, in words.
 fn write_note(result: Option<&str>, remaining: Option<f64>) -> String {
     match result {
@@ -559,12 +646,7 @@ pub(crate) async fn post_json(url: &str, body: &str) -> Result<JsValue, JsValue>
     init.set_cache(RequestCache::NoStore);
     init.set_headers(&json_headers());
     init.set_body(&JsValue::from_str(body));
-    let response: Response =
-        JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init(url, &init)).await?.dyn_into()?;
-    if !response.ok() {
-        return Err(JsValue::from_str("HTTP error"));
-    }
-    JsFuture::from(response.json()?).await
+    request(url, &init).await
 }
 
 pub(crate) async fn fetch_json(url: &str, method: &str) -> Result<JsValue, JsValue> {
@@ -574,12 +656,27 @@ pub(crate) async fn fetch_json(url: &str, method: &str) -> Result<JsValue, JsVal
     if method == "POST" {
         init.set_headers(&json_headers());
     }
-    let response: Response =
-        JsFuture::from(web_sys::window().unwrap().fetch_with_str_and_init(url, &init)).await?.dyn_into()?;
-    if !response.ok() {
-        return Err(JsValue::from_str("HTTP error"));
+    request(url, &init).await
+}
+
+/// Sends a request and reads the JSON answer, giving up after `REQUEST_TIMEOUT_MS`.
+async fn request(url: &str, init: &RequestInit) -> Result<JsValue, JsValue> {
+    let window = web_sys::window().unwrap();
+    let abort = AbortController::new()?;
+    init.set_signal(Some(&abort.signal()));
+    let give_up = Closure::<dyn FnMut()>::new(move || abort.abort());
+    let timer = window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(give_up.as_ref().unchecked_ref(), REQUEST_TIMEOUT_MS)?;
+    let answer = async {
+        let response: Response = JsFuture::from(window.fetch_with_str_and_init(url, init)).await?.dyn_into()?;
+        if !response.ok() {
+            return Err(JsValue::from_str("HTTP error"));
+        }
+        JsFuture::from(response.json()?).await
     }
-    JsFuture::from(response.json()?).await
+    .await;
+    window.clear_timeout_with_handle(timer);
+    answer
 }
 
 fn json_headers() -> JsValue {
@@ -591,11 +688,16 @@ fn json_headers() -> JsValue {
 /// Waits up to 15 s for a settled weight, telling so in `note`; the status with it, or
 /// `None` if it did not settle.
 pub(crate) async fn wait_settled(note: &str) -> Option<JsValue> {
+    let mut lost = 0;
     for i in 0..30 {
-        if let Ok(s) = fetch_json("/api/status", "GET").await
-            && get(&s, "settled").as_bool() == Some(true)
-        {
-            return Some(s);
+        match fetch_json("/api/status", "GET").await {
+            Ok(s) if get(&s, "settled").as_bool() == Some(true) => return Some(s),
+            Ok(_) => lost = 0,
+            Err(_) => lost += 1,
+        }
+        if lost == 3 {
+            set_text(note, i18n::pick(i18n::NO_CONNECTION));
+            return None;
         }
         if i == 0 {
             set_text(note, i18n::pick(i18n::WAIT_SETTLE));
@@ -627,6 +729,17 @@ pub(crate) fn text(v: &JsValue, key: &str) -> Option<String> {
 
 pub(crate) fn el(id: &str) -> HtmlElement {
     web_sys::window().unwrap().document().unwrap().get_element_by_id(id).unwrap().unchecked_into()
+}
+
+fn body() -> HtmlElement {
+    web_sys::window().unwrap().document().unwrap().body().unwrap()
+}
+
+/// The filament colour next to the bar, which keeps its own: black filament would not show.
+fn show_swatch(color: Option<&str>) -> Result<(), JsValue> {
+    let swatch = el("barswatch");
+    swatch.set_hidden(color.is_none());
+    swatch.style().set_property("background", color.unwrap_or("none"))
 }
 
 fn button() -> HtmlButtonElement {

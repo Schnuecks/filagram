@@ -14,6 +14,20 @@ use crate::{el, esc, fetch_json, get, grams, i18n, num, post_json, set_text, sto
 
 const TEMPLATES_KEY: &str = "spoolstation_templates";
 const MAX_TEMPLATES: usize = 8;
+/// The inputs that hold the data for the tag.
+const FIELDS: [&str; 11] = [
+    "f_brand",
+    "f_name",
+    "f_type",
+    "f_color",
+    "f_full",
+    "f_empty",
+    "f_rest",
+    "f_print",
+    "f_bed",
+    "f_density",
+    "f_diameter",
+];
 
 #[path = "../../firmware/src/empty_spools.rs"]
 #[allow(dead_code)]
@@ -28,6 +42,10 @@ thread_local! {
     static FILL_FROM: Cell<Option<f64>> = const { Cell::new(None) };
     /// The colour field holds a chosen colour, not the browser's black default.
     static COLOR_SET: Cell<bool> = const { Cell::new(false) };
+    /// The tag whose data fills the form, from the tag itself or from its spool in Spoolman.
+    static FORM_TAG: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The form was changed since it was filled.
+    static EDITED: Cell<bool> = const { Cell::new(false) };
     /// The spool number was typed in, so the status does not overwrite it.
     static SPOOL_TYPED: Cell<bool> = const { Cell::new(false) };
     /// The form waits for a settled weight to fill in.
@@ -62,10 +80,16 @@ pub fn start() {
     on_click("f_usesuggest", use_suggestion);
     on_click("f_fromscale", from_scale);
     on_click("f_write", || spawn_local(write()));
-    for id in ["f_brand", "f_type", "f_full"] {
-        on_input(id, suggest);
+    for id in FIELDS {
+        on_input(id, move || {
+            EDITED.set(true);
+            match id {
+                "f_brand" | "f_type" | "f_full" => suggest(),
+                "f_color" => COLOR_SET.set(true),
+                _ => {}
+            }
+        });
     }
-    on_input("f_color", || COLOR_SET.set(true));
     render_templates("");
 }
 
@@ -83,6 +107,13 @@ pub fn on_lang_change() {
 /// A tag write or a Spoolman request is under way.
 pub fn busy() -> bool {
     PROGRAM_FROM.get().is_some() || FILL_FROM.get().is_some() || SETTLING.get()
+}
+
+/// The station restarted, so open requests get no answer any more.
+pub fn forget_requests() {
+    if PROGRAM_FROM.take().is_some() || FILL_FROM.take().is_some() {
+        set_text("formnote", i18n::pick(i18n::RESTARTED));
+    }
 }
 
 /// Brings the form up to date with a new status.
@@ -103,6 +134,9 @@ pub fn tick(s: &JsValue, other_busy: bool) {
         if result.as_deref() != Some("pending") {
             PROGRAM_FROM.set(None);
         }
+        if result.as_deref() == Some("written") {
+            filled_for(tag.clone());
+        }
     }
     let fill = get(s, "spoolman_fill");
     if let Some(from) = FILL_FROM.get()
@@ -117,6 +151,7 @@ pub fn tick(s: &JsValue, other_busy: bool) {
             Some(r @ ("filled" | "linked")) => {
                 let data = get(&fill, "data");
                 apply(&data);
+                filled_for(tag.clone());
                 SPOOL_TYPED.set(false);
                 let id = id.map(|id| format!(" {}", i18n::fmt1(i18n::SPOOL_NUM, &format!("{id}")))).unwrap_or_default();
                 let what =
@@ -167,16 +202,34 @@ pub fn tick(s: &JsValue, other_busy: bool) {
     }
 
     let spool = get(s, "spool");
+    // Another spool than the one the form was filled for: take over its data, unless
+    // something was typed in
+    let mut other_spool = tag.is_some() && FORM_TAG.with_borrow(|t| t.is_some() && *t != tag);
+    if other_spool && spool.is_object() && !EDITED.get() && !busy() && !other_busy {
+        from_tag();
+        other_spool = false;
+    }
     let write_protected = spool.is_object() && get(&spool, "write_protected").as_bool() == Some(true);
     button("f_link").set_disabled(busy() || other_busy || tag.is_none());
     button("f_write").set_disabled(busy() || other_busy || tag.is_none() || write_protected);
+    for id in ["f_weigh", "f_fromscale"] {
+        button(id).set_disabled(busy() || num(s, "weight_g").is_none());
+    }
     if tag.is_none() && !busy() {
         set_text("f_tagnote", i18n::pick(i18n::F_NEED_TAG));
     } else if write_protected && !busy() {
         set_text("f_tagnote", i18n::pick(i18n::F_PROTECTED_SHORT));
+    } else if other_spool {
+        set_text("f_tagnote", i18n::pick(i18n::F_OTHER_SPOOL));
     } else {
         set_text("f_tagnote", "");
     }
+}
+
+/// The form now holds the data for `tag`, unchanged.
+fn filled_for(tag: Option<String>) {
+    FORM_TAG.set(tag);
+    EDITED.set(false);
 }
 
 /// Opening the form fills it from the tag, if it is still empty.
@@ -281,6 +334,7 @@ fn from_tag() {
     set_value("f_density", &num(&p, "density").map(|v| format!("{v}")).unwrap_or_default());
     set_value("f_diameter", &num(&p, "diameter_mm").map(|v| format!("{v}")).unwrap_or_else(|| "1.75".into()));
     suggest();
+    filled_for(status(|s| text(s, "tag_uid")));
     set_text("formnote", i18n::pick(i18n::F_FROM_TAG_OK));
 }
 
@@ -319,6 +373,7 @@ fn clear_form() {
     set_value("f_diameter", "1.75");
     set_value("f_tpl", "");
     el("f_tpldel").set_hidden(true);
+    filled_for(None);
     suggest();
     set_text("formnote", i18n::pick(i18n::F_CLEARED));
 }
@@ -392,6 +447,7 @@ fn apply_selected_template() {
         let item = arr.get(i);
         if text(&item, "label").as_deref() == Some(selected.as_str()) {
             apply(&get(&item, "data"));
+            filled_for(None);
             set_text("formnote", &i18n::fmt1(i18n::F_TPL_LOADED, &selected));
             return;
         }
@@ -444,7 +500,8 @@ fn form_object(for_template: bool) -> Object {
     let numbers = [
         ("full_g", full),
         ("empty_g", empty),
-        ("consumed_g", if for_template { None } else { full.zip(rest).map(|(f, r)| (f - r).max(0.0)) }),
+        // Nothing entered as left means full, as the empty field says
+        ("consumed_g", if for_template { None } else { full.map(|f| (f - rest.unwrap_or(f)).max(0.0)) }),
         ("rest_g", if for_template { rest } else { None }),
         ("density", number("f_density")),
         ("diameter_mm", number("f_diameter")),
@@ -530,6 +587,7 @@ fn weigh() {
         match num(&now, "weight_g") {
             Some(w) if w > 0.0 => {
                 set_number("f_empty", Some(w));
+                EDITED.set(true);
                 set_text("formnote", &i18n::fmt1(i18n::F_WEIGHED_EMPTY, &grams(Some(w))));
             }
             Some(_) => set_text("formnote", i18n::pick(i18n::F_SCALE_EMPTY)),
@@ -551,6 +609,7 @@ fn from_scale() {
         match num(&now, "weight_g") {
             Some(w) => {
                 set_number("f_rest", Some((w - empty).max(0.0)));
+                EDITED.set(true);
                 set_text("formnote", &i18n::fmt1(i18n::F_FROM_SCALE_OK, &grams(Some((w - empty).max(0.0)))));
             }
             None => set_text("formnote", i18n::pick(i18n::W_NO_WEIGHT)),
@@ -593,6 +652,7 @@ fn suggest() {
 fn use_suggestion() {
     if let Some(g) = SUGGESTION.get() {
         set_number("f_empty", Some(g));
+        EDITED.set(true);
     }
 }
 
@@ -615,24 +675,30 @@ pub fn empty_spool(brand: &str, material: &str, full_g: f64) -> Option<(u16, u16
 }
 
 async fn write() {
-    if status(|s| text(s, "tag_uid")).is_none() {
+    let Some(uid) = status(|s| text(s, "tag_uid")).filter(|_| !busy()) else {
         return;
-    }
+    };
     let full = number("f_full");
-    let empty = number("f_empty");
-    let rest = number("f_rest");
-    let data = form_object(false);
-
-    let name = [value("f_brand"), value("f_name")].join(" ");
-    let mut summary =
-        vec![if name.trim().is_empty() { i18n::pick(i18n::F_UNNAMED).to_string() } else { name.trim().to_string() }];
-    summary.extend(full.map(|f| i18n::fmt1(i18n::F_SUM_FULL, &grams(Some(f)))));
-    summary.extend(empty.map(|e| i18n::fmt1(i18n::F_SUM_EMPTY, &grams(Some(e)))));
-    summary.extend(rest.map(|r| i18n::fmt1(i18n::F_SUM_REST, &grams(Some(r)))));
-    let question = i18n::fmt1(i18n::F_OVERWRITE_Q, &summary.join(", "));
+    let new = summary(&value("f_brand"), &value("f_name"), full, number("f_empty"), number("f_rest").or(full));
+    let p = status(|s| get(s, "spool"));
+    let keep = p.is_object() && same_filament(&p);
+    let question = if p.is_object() {
+        let on_tag = |key| text(&p, key).unwrap_or_default();
+        let empty = num(&p, "container_g").filter(|_| on_tag("container_source") == "tag");
+        let old =
+            summary(&on_tag("brand"), &on_tag("material_name"), num(&p, "full_g"), empty, num(&p, "tag_remaining_g"));
+        let change = if old == new { new } else { format!("{old}\n→ {new}") };
+        i18n::fmt1(if keep { i18n::F_CHANGE_Q } else { i18n::F_REPLACE_Q }, &change)
+    } else {
+        i18n::fmt1(i18n::F_OVERWRITE_Q, &new)
+    };
     if !web_sys::window().unwrap().confirm_with_message(&question).unwrap_or(false) {
         return;
     }
+    let data = form_object(false);
+    // The tag this was confirmed for, in case another spool lies there by now
+    let _ = Reflect::set(&data, &"uid".into(), &uid.into());
+    let _ = Reflect::set(&data, &"keep".into(), &keep.into());
     let Ok(body) = JSON::stringify(&data) else { return };
     let from = status(|s| num(&get(s, "last_program"), "seq")).unwrap_or(0.0);
     PROGRAM_FROM.set(Some(from));
@@ -646,6 +712,29 @@ async fn write() {
     let _ = fetch_json("/api/status", "GET").await;
 }
 
+/// A spool in one line for the question before writing.
+fn summary(brand: &str, name: &str, full: Option<f64>, empty: Option<f64>, rest: Option<f64>) -> String {
+    let name = template_label(brand, name, "");
+    let mut parts = vec![if name.is_empty() { i18n::pick(i18n::F_UNNAMED).into() } else { name }];
+    parts.extend(full.map(|f| i18n::fmt1(i18n::F_SUM_FULL, &grams(Some(f)))));
+    parts.extend(empty.map(|e| i18n::fmt1(i18n::F_SUM_EMPTY, &grams(Some(e)))));
+    parts.extend(rest.map(|r| i18n::fmt1(i18n::F_SUM_REST, &grams(Some(r)))));
+    parts.join(", ")
+}
+
+/// The form describes the filament on the tag, so what else the tag holds stays true.
+fn same_filament(spool: &JsValue) -> bool {
+    [("brand", "f_brand"), ("material_name", "f_name"), ("material_type", "f_type")]
+        .iter()
+        .all(|(key, id)| agrees(&text(spool, key).unwrap_or_default(), &value(id)))
+}
+
+/// Whether two names go together: the same but for case, or one of them says nothing.
+fn agrees(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    a.is_empty() || b.is_empty() || a.to_lowercase() == b.to_lowercase()
+}
+
 /// What the station answered to writing the tag, in words.
 pub fn program_note(result: Option<&str>, remaining: Option<f64>) -> String {
     match result {
@@ -656,6 +745,9 @@ pub fn program_note(result: Option<&str>, remaining: Option<f64>) -> String {
         Some("pending") => i18n::pick(i18n::F_WRITING).into(),
         Some("no_tag") => i18n::pick(i18n::W_NO_TAG).into(),
         Some("tag_gone") => i18n::pick(i18n::W_TAG_GONE).into(),
+        Some("other_tag") => i18n::pick(i18n::P_OTHER_TAG).into(),
+        Some("no_aux") => i18n::pick(i18n::W_NO_AUX).into(),
+        Some("aux_full") => i18n::pick(i18n::W_AUX_FULL).into(),
         Some("write_protected") => i18n::pick(i18n::P_PROTECTED).into(),
         Some("does_not_fit") => i18n::pick(i18n::P_NO_FIT).into(),
         Some("no_reader") => i18n::pick(i18n::W_NO_READER).into(),
@@ -739,6 +831,24 @@ mod tests {
         assert_eq!(empty_spool("Polymaker", "PLA", 1000.0), Some((140, 140, 250)));
         assert_eq!(empty_spool("Nobody", "PLA", 1000.0), None);
         assert_eq!(empty_spool("", "PLA", 1000.0), None);
+    }
+
+    #[test]
+    fn names_that_agree() {
+        assert!(agrees("Prusament", "prusament "));
+        assert!(agrees("", "PLA"));
+        assert!(agrees("PLA", ""));
+        assert!(!agrees("Prusament", "Polymaker"));
+    }
+
+    #[test]
+    fn summaries() {
+        i18n::set_lang(i18n::Lang::En);
+        assert_eq!(
+            summary("Prusament", "PLA", Some(1000.0), Some(193.0), Some(812.4)),
+            "Prusament PLA, 1000 g full, empty spool 193 g, 812 g left"
+        );
+        assert_eq!(summary("", " ", None, None, None), "unnamed");
     }
 
     #[test]

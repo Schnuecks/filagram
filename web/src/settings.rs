@@ -38,6 +38,7 @@ pub fn tick(s: &JsValue) {
     );
     set_text("s_ip", &text(s, "ip").unwrap_or_else(|| "–".into()));
     set_text("s_version", &text(s, "version").unwrap_or_else(|| "–".into()));
+    set_text("s_uptime", &duration(num(s, "uptime_s").unwrap_or(0.0)));
     if !DIRTY.get() {
         set_value("s_spoolman", &text(&settings, "spoolman").unwrap_or_default());
     }
@@ -62,8 +63,27 @@ pub fn tick(s: &JsValue) {
         set_text("s_cal_note", &cal_note(result.as_deref(), num(&last, "counts_per_gram")));
         if result.as_deref() != Some("pending") {
             CAL_FROM.set(None);
-            cal_button().set_disabled(false);
         }
+    }
+    cal_button().set_disabled(CAL_FROM.get().is_some() || get(s, "scale_ready").as_bool() != Some(true));
+}
+
+/// The station restarted, so an open calibration gets no answer any more.
+pub fn forget_requests() {
+    if CAL_FROM.take().is_some() {
+        set_text("s_cal_note", i18n::pick(i18n::RESTARTED));
+    }
+}
+
+/// A time in the largest unit that still says something.
+fn duration(seconds: f64) -> String {
+    let minutes = (seconds / 60.0).floor();
+    if minutes < 60.0 {
+        format!("{minutes} min")
+    } else if minutes < 48.0 * 60.0 {
+        format!("{} h", (minutes / 60.0).floor())
+    } else {
+        i18n::fmt1(i18n::DAYS, &format!("{}", (minutes / 1440.0).floor()))
     }
 }
 
@@ -96,6 +116,7 @@ async fn calibrate() {
     let data = Object::new();
     let _ = Reflect::set(&data, &"grams".into(), &grams.into());
     let Ok(body) = JSON::stringify(&data) else { return };
+    CAL_FROM.set(Some(crate::ASKING));
     cal_button().set_disabled(true);
     set_text("s_cal_note", i18n::pick(i18n::CAL_BUSY));
     let request = async {
@@ -106,7 +127,6 @@ async fn calibrate() {
     if request.await.is_err() {
         set_text("s_cal_note", i18n::pick(i18n::NO_CONNECTION));
         CAL_FROM.set(None);
-        cal_button().set_disabled(false);
     }
 }
 
@@ -141,4 +161,19 @@ fn cal_note(result: Option<&str>, cpg: Option<f64>) -> String {
 
 fn cal_button() -> HtmlButtonElement {
     el("s_calibrate").unchecked_into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations() {
+        i18n::set_lang(i18n::Lang::De);
+        assert_eq!(duration(59.0), "0 min");
+        assert_eq!(duration(3599.0), "59 min");
+        assert_eq!(duration(3600.0), "1 h");
+        assert_eq!(duration(172_799.0), "47 h");
+        assert_eq!(duration(741_939.0), "8 Tage");
+    }
 }

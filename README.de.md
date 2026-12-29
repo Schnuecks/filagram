@@ -60,7 +60,7 @@ In **[ASSEMBLY.md](ASSEMBLY.md)** stehen der komplette Schritt-für-Schritt-Zusa
 ## Was Filagram kann
 
 * **Wiegen und speichern:** Spule auflegen, und die Oberfläche unter `http://filagram.local/` zeigt Bruttogewicht, verbleibendes Filament und Füllstand. Ein Klick schreibt `consumed_weight` auf den Tag zurück (nur geänderte Blöcke, mit vollständigem Rücklese-Abgleich).
-* **Eigene Spulen taggen:** Über ein Formular lassen sich leere ISO-15693-Tags vollständig nach OpenPrintTag beschreiben (Hersteller, Material, Typ, Farbe, Gewichte, Druck-/Betttemperatur, Dichte, Durchmesser) – mit gespeicherten Vorlagen und einer eingebauten Leerspulen-Tabelle aus SpoolmanDB. Eine leere Spule lässt sich auch direkt auf der Station abwiegen.
+* **Eigene Spulen taggen:** Über ein Formular lassen sich leere ISO-15693-Tags vollständig nach OpenPrintTag beschreiben (Hersteller, Material, Typ, Farbe, Gewichte, Druck-/Betttemperatur, Dichte, Durchmesser) – mit gespeicherten Vorlagen und einer eingebauten Leerspulen-Tabelle aus SpoolmanDB. Eine leere Spule lässt sich auch direkt auf der Station abwiegen. Beim Ändern eines Tags mit demselben Filament wird nur überschrieben, was sich geändert hat; alle anderen Herstellerdaten bleiben erhalten.
 * **Läuft komplett eigenständig:** Alles oben braucht nur die Station und einen Browser im selben lokalen Netz. Die Rust/WASM-Oberfläche (in DE, EN, ES, FR, IT und NL samt eingebetteter Schriften) kommt direkt vom ESP32-S3 und lädt nichts von externen Servern.
 * **Browser-Setup & OTA-Updates über WLAN:** Flashen und WLAN-Einrichtung funktionieren direkt in Chrome, Edge oder Firefox (ab 151) ohne Entwicklungsumgebung. Spätere Updates lassen sich direkt auf der Einstellungsseite suchen und per Klick über WLAN installieren (nur auf Klick, kein Hintergrund-Polling) – oder offline per manuellem Upload (`filagram-app.bin`). Das Image landet im zweiten OTA-Slot, wird geprüft (Chip + SHA-256) und erst nach Druck auf die Taste am Gerät aktiviert. Nullpunkt, Kalibrierung und Einstellungen bleiben erhalten.
 
@@ -80,6 +80,7 @@ Die RGB-LED und die Taste oben auf dem AtomS3 Lite bleiben durch das Fenster in 
 
 | LED-Status | Bedeutung |
 |---|---|
+| Dauerhaft rot | Waage nicht gefunden oder ohne Antwort – Kabel prüfen |
 | Dauerhaft bernstein | Offline / wartet auf WLAN |
 | Gedimmtes Cyan | Bereit im WLAN (kein Tag erkannt) |
 | Dauerhaft grün | OpenPrintTag erkannt |
@@ -87,9 +88,9 @@ Die RGB-LED und die Taste oben auf dem AtomS3 Lite bleiben durch das Fenster in 
 | Blinkend bernstein | Firmware-Update wird empfangen (langsam) oder wartet auf Bestätigung (schnell) |
 | Blinkend blau | Wartet auf Tastendruck zum Freigeben von Updates ohne Bestätigung |
 | 2–3× grünes Blinken | Schreiben, Nullpunkt, Kalibrierung oder Update erfolgreich |
-| 3× rotes Blinken | Schreiben, Kalibrierung oder Update fehlgeschlagen |
+| 3× rotes Blinken | Schreiben, Nullpunkt, Kalibrierung oder Update fehlgeschlagen |
 
-Ein Druck auf die **Taste** setzt und speichert den Nullpunkt bei leerem Teller – oder bestätigt ein hochgeladenes WLAN-Firmware-Update, solange die Station auf Bestätigung wartet.
+Ein Druck auf die **Taste** setzt und speichert den Nullpunkt bei leerem Teller – oder bestätigt ein hochgeladenes WLAN-Firmware-Update, solange die Station auf Bestätigung wartet. Mit einer Spule mit Tag auf dem Teller oder bei unruhigem Gewicht bleibt der Nullpunkt, wie er ist.
 
 ## Entwicklung
 

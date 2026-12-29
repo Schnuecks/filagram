@@ -108,6 +108,7 @@ The RGB LED inside the AtomS3 Lite is visible through the window in the rear cov
 
 | LED state | Meaning |
 |---|---|
+| Steady red | Scale not found or not answering—check the Grove cable to the `U177` |
 | Steady amber | Offline / waiting for Wi-Fi |
 | Dim cyan | Ready and connected to Wi-Fi (no tag on plate) |
 | Steady green | OpenPrintTag detected |
@@ -118,5 +119,5 @@ The RGB LED inside the AtomS3 Lite is visible through the window in the rear cov
 | 3× red flash | Action failed (tag moved, write error, unsteady weight, or failed update) |
 
 **AtomS3 Lite button:**
-* During normal operation, pressing the button sets and stores the zero point (make sure no spool is on the plate).
+* During normal operation, pressing the button sets and stores the zero point. The plate must be empty: with a tagged spool on it or an unsteady weight the LED flashes red and the zero point stays as it is.
 * While a firmware update uploaded via the web UI is waiting for confirmation (or when unlocking unattended updates), pressing the button confirms that action instead of taring.

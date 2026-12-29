@@ -60,7 +60,7 @@ Follow **[ASSEMBLY.md](ASSEMBLY.md)** for the step-by-step build, cable routing,
 ## What it does
 
 * **Weigh and keep:** Place a tagged spool on the plate and the web UI at `http://filagram.local/` shows gross weight, remaining filament and fill bar. One click writes the updated `consumed_weight` back to the tag (delta-only block write with full read-back verification).
-* **Tag your own spools:** Write complete OpenPrintTag records (brand, material, type, colour, weights, print/bed temperatures, density, diameter) onto blank ISO 15693 tags, with saved browser templates and a built-in table of empty spool weights from SpoolmanDB—or weigh the empty spool right on the station.
+* **Tag your own spools:** Write complete OpenPrintTag records (brand, material, type, colour, weights, print/bed temperatures, density, diameter) onto blank ISO 15693 tags, with saved browser templates and a built-in table of empty spool weights from SpoolmanDB—or weigh the empty spool right on the station. Changing a tag of the same filament touches only what you changed; everything else a vendor stored on it stays.
 * **Works completely standalone:** Everything above needs only the station and a browser on the same local network. The Rust/WASM web interface (available in DE, EN, ES, FR, IT and NL, with embedded fonts) is served directly from the ESP32-S3 with no external requests.
 * **Browser setup & Wi-Fi OTA updates:** Flash and configure Wi-Fi from Chrome, Edge or Firefox (151+) without installing toolchains. Later updates can be checked and installed directly over Wi-Fi from the station's settings page (on click only—no background polling), or uploaded manually from a release (`filagram-app.bin`). The image streams into the inactive OTA slot, is verified (chip + SHA-256) and only activates after you press the physical button on the station. Updates preserve zero point, calibration and settings.
 
@@ -80,6 +80,7 @@ The RGB LED and button on top of the AtomS3 Lite stay visible and accessible thr
 
 | LED state | Meaning |
 |---|---|
+| Steady red | Scale not found or not answering—check its cable |
 | Steady amber | Offline / waiting for Wi-Fi |
 | Dim cyan | Ready in Wi-Fi (no tag detected) |
 | Steady green | OpenPrintTag on the scale |
@@ -87,9 +88,9 @@ The RGB LED and button on top of the AtomS3 Lite stay visible and accessible thr
 | Blinking amber | Firmware update receiving (slow) or waiting for button confirmation (fast) |
 | Blinking blue | Waiting for button press to allow unattended firmware updates |
 | 2–3× green flash | Write, tare, calibration or update succeeded |
-| 3× red flash | Write, calibration or update failed |
+| 3× red flash | Write, tare, calibration or update failed |
 
-Pressing the **button** sets and stores the zero point (tare) with an empty plate—or confirms a pending Wi-Fi firmware update while the station is waiting for confirmation.
+Pressing the **button** sets and stores the zero point (tare) with an empty plate—or confirms a pending Wi-Fi firmware update while the station is waiting for confirmation. With a tagged spool on the plate or an unsteady weight the zero point stays as it is.
 
 ## Development
 

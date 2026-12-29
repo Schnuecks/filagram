@@ -365,7 +365,16 @@ fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Respon
             Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
         }
         ("POST", "/api/tag") => {
-            state::request_tag_write(&TagData::from_json(body));
+            // `"uid"` names the tag the user confirmed; `"keep":true` changes only what the
+            // form says and leaves the other fields on the tag
+            let uid = match crate::json::string(body, "uid").map(|s| parse_uid(&s)) {
+                Some(None) => {
+                    return Response::json("400 Bad Request", Body::Static(b"{\"ok\":false,\"error\":\"bad_uid\"}"));
+                }
+                uid => uid.flatten(),
+            };
+            let keep = crate::json::boolean(body, "keep") == Some(true);
+            state::request_tag_write(TagData::from_json(body), uid, keep);
             Response::json("202 Accepted", Body::Static(b"{\"ok\":true}"))
         }
         ("POST", "/api/settings") => match save_settings(body) {
@@ -416,6 +425,12 @@ fn handle_request(line: Option<(&str, &str)>, head: &[u8], body: &str) -> Respon
         }
         _ => Response::text("404 Not Found", b"not found\n"),
     }
+}
+
+/// A tag UID as the status shows it, 16 hex digits.
+fn parse_uid(hex: &str) -> Option<[u8; 8]> {
+    let value = u64::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 16)?;
+    Some(value.to_be_bytes())
 }
 
 /// Streams a firmware image to core 0 sector by sector, checking its header first and its
@@ -553,10 +568,16 @@ fn status_json(s: &Status) -> String {
     field_f32(&mut j, "weight_g", s.weight);
     let _ = write!(j, ",\"settled\":{}", s.settled);
     let _ = write!(j, ",\"spread_g\":{:.1}", s.spread);
-    let _ = write!(j, ",\"nfc_ready\":{}", s.nfc_ready);
+    let _ = write!(j, ",\"scale_ready\":{},\"nfc_ready\":{}", s.scale_ready, s.nfc_ready);
     match s.last_tare {
-        Some((at, stored)) => {
-            let _ = write!(j, ",\"last_tare\":{{\"uptime_s\":{},\"stored\":{}}}", at, stored);
+        Some((at, result)) => {
+            let _ = write!(
+                j,
+                ",\"last_tare\":{{\"uptime_s\":{},\"stored\":{},\"result\":\"{}\"}}",
+                at,
+                result == "stored",
+                result
+            );
         }
         None => j.push_str(",\"last_tare\":null"),
     }

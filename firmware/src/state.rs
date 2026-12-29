@@ -18,6 +18,8 @@ pub struct Status {
     pub spread: f32,
     /// The weight stayed within 1 g for 3 s: no hand on the spool any more.
     pub settled: bool,
+    /// The scale unit was found and its last reading worked.
+    pub scale_ready: bool,
     pub nfc_ready: bool,
     /// UID of the tag on the scale, `E0` first.
     pub tag_uid: Option<[u8; 8]>,
@@ -27,8 +29,9 @@ pub struct Status {
     pub ip: Option<[u8; 4]>,
     /// Seconds since start.
     pub uptime_s: u32,
-    /// Last zero taken since start: uptime then, and whether it was stored in flash.
-    pub last_tare: Option<(u32, bool)>,
+    /// Last attempt since start to set the zero: uptime then, and `stored`, `flash_failed`
+    /// (set, but gone after a restart) or why the zero stayed.
+    pub last_tare: Option<(u32, &'static str)>,
     /// Last scale calibration from the web page (`remaining` holds the resulting counts/g).
     pub last_calibrate: Option<WriteResult>,
     /// Last attempt to write the weight to the tag.
@@ -94,12 +97,14 @@ pub struct MeasureRequest {
     pub gross: f32,
 }
 
-/// The tag on the scale written anew from the form on the web page; the scale loop writes it.
+/// The form on the web page for the tag on the scale; the scale loop writes it.
 pub struct ProgramRequest {
     pub seq: u32,
     pub uid: [u8; 8],
-    pub main: Vec<openprinttag::Field>,
-    pub aux: Vec<openprinttag::Field>,
+    pub data: TagData,
+    /// The tag still belongs to the same filament: change what the form says and keep the
+    /// rest. Otherwise the tag is written anew.
+    pub keep: bool,
 }
 
 /// The Spoolman spool of the tag on the scale, as data for the form.
@@ -181,6 +186,7 @@ pub static STATUS: Mutex<RefCell<Status>> = Mutex::new(RefCell::new(Status {
     weight: None,
     spread: 0.0,
     settled: false,
+    scale_ready: false,
     nfc_ready: false,
     tag_uid: None,
     spool: None,
@@ -228,15 +234,16 @@ static PROGRAM_SEQ: AtomicU32 = AtomicU32::new(0);
 static PROGRAM_REQUEST: Mutex<RefCell<Option<ProgramRequest>>> = Mutex::new(RefCell::new(None));
 
 /// Asks for the tag on the scale to be written with `data`; the result shows as pending
-/// until the scale loop is done.
-pub fn request_tag_write(data: &TagData) {
+/// until the scale loop is done. `confirmed` is the tag the user agreed to write, so another
+/// one laid down since then stays as it is.
+pub fn request_tag_write(data: TagData, confirmed: Option<[u8; 8]>, keep: bool) {
     let seq = PROGRAM_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
-    let (main, aux) = data.fields();
     critical_section::with(|cs| {
         let mut status = STATUS.borrow_ref_mut(cs);
         let result = match status.tag_uid {
+            Some(uid) if confirmed.is_some_and(|c| c != uid) => "other_tag",
             Some(uid) => {
-                *PROGRAM_REQUEST.borrow_ref_mut(cs) = Some(ProgramRequest { seq, uid, main, aux });
+                *PROGRAM_REQUEST.borrow_ref_mut(cs) = Some(ProgramRequest { seq, uid, data, keep });
                 "pending"
             }
             None => "no_tag",

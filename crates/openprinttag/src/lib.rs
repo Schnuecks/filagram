@@ -16,6 +16,7 @@ pub mod cbor;
 mod encode;
 mod fields;
 mod ndef;
+mod update;
 mod uuid;
 
 use alloc::string::String;
@@ -26,6 +27,7 @@ pub use encode::{AUX_REGION_SIZE, encode_nfcv};
 pub use fields::{
     AUX_FIELDS, EnumItem, EnumValue, FieldDef, FieldType, FieldValue, MAIN_FIELDS, META_FIELDS, Required,
 };
+pub use update::{Change, update_nfcv};
 pub use uuid::Uuid;
 
 /// MIME type of the OpenPrintTag NDEF record.
@@ -184,42 +186,11 @@ fn decode_map(table: &'static [FieldDef], memory: &[u8], section: &mut Section) 
 pub fn set_consumed_weight(memory: &mut [u8], grams: f64) -> Result<core::ops::Range<usize>, Error> {
     let tag = Tag::from_nfcv(memory)?;
     let region = tag.aux.map(|a| a.region).filter(|r| !r.corrupt).ok_or(Error::NoAuxRegion)?;
-    let range = region.absolute_offset..region.absolute_offset + region.size;
-    let old = &memory[range.clone()];
-
-    // Every pair except consumed_weight (key 0), verbatim
-    let mut kept = Vec::new();
-    let mut count = 1u64;
-    let mut reader = cbor::Reader::new(old);
-    let len = reader.map_header()?;
-    let mut index = 0u64;
-    loop {
-        match len {
-            Some(n) if index == n => break,
-            None if reader.take_break()? => break,
-            _ => {}
-        }
-        index += 1;
-        let start = reader.position();
-        let key = reader.read()?;
-        reader.read()?;
-        if key != cbor::Value::Uint(0) {
-            kept.extend_from_slice(&old[start..reader.position()]);
-            count += 1;
-        }
-    }
-
-    let mut out = Vec::with_capacity(region.size);
-    cbor::write_head(&mut out, 5, count);
-    cbor::write_head(&mut out, 0, 0);
     let grams = if grams > 0.0 { (grams + 0.5) as u64 } else { 0 };
-    cbor::write_head(&mut out, 0, grams);
-    out.extend_from_slice(&kept);
-    if out.len() > region.size {
-        return Err(Error::AuxRegionFull);
-    }
-    out.resize(region.size, 0);
-    memory[range.clone()].copy_from_slice(&out);
+    let consumed = Change::new(AUX_FIELDS, "consumed_weight", Some(FieldValue::Number(grams as f64)));
+    let new = update::rewrite_region(memory, &region, consumed.as_slice()).map_err(update::aux_full)?;
+    let range = region.absolute_offset..region.absolute_offset + region.size;
+    memory[range.clone()].copy_from_slice(&new);
     Ok(range)
 }
 

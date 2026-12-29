@@ -91,6 +91,8 @@ const ZERO_TRACK_STEP: i32 = 4;
 /// Readings per printed line; the unit updates its raw value about ten times per second.
 const SAMPLES: usize = 5;
 const TARE_SAMPLES: usize = 20;
+/// Tries for a steady reading before the zero stays as it was.
+const TARE_TRIES: u32 = 3;
 const SAMPLE_INTERVAL_MS: u32 = 100;
 /// Time for the unit's own microcontroller to start after power-up.
 const STARTUP_MS: u32 = 500;
@@ -191,6 +193,18 @@ fn main() -> ! {
     }
     delay.delay_millis(STARTUP_MS);
 
+    // Button on top of the Atom (active low) and the LED inside it; first, so a missing scale shows
+    let button = Input::new(peripherals.GPIO41, InputConfig::default().with_pull(Pull::Up));
+    let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
+    let mut led = RmtSmartLeds::<{ buffer_size::<RGB8>(1) }, _, RGB8, color_order::Grb>::new(
+        esp_hal_smartled::WS2812_TIMING,
+        rmt.channel0,
+        peripherals.GPIO35,
+        Rate::from_mhz(80),
+    )
+    .unwrap();
+    let _ = led.write([RGB8::default()]);
+
     // Find the unit: idle levels first, then a bus scan with both pin orders
     let swapped = loop {
         {
@@ -249,8 +263,14 @@ fn main() -> ! {
             break swap;
         }
         line!("scale unit not found at 0x26, retrying");
+        let _ = led.write([NO_SCALE_COLOR]);
+        state::update(|s| {
+            s.uptime_s = uptime_s();
+            s.spoolman.configured = settings::spoolman_configured();
+        });
         delay.delay_millis(2000);
     };
+    let _ = led.write([RGB8::default()]);
 
     let i2c = I2c::new(peripherals.I2C0, Config::default().with_frequency(Rate::from_khz(100))).unwrap();
     let i2c = if swapped {
@@ -298,18 +318,6 @@ fn main() -> ! {
     }
     let _ = scale.set_led(0, 16, 0);
 
-    // Button on top of the Atom (active low) and the LED inside it
-    let button = Input::new(peripherals.GPIO41, InputConfig::default().with_pull(Pull::Up));
-    let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
-    let mut led = RmtSmartLeds::<{ buffer_size::<RGB8>(1) }, _, RGB8, color_order::Grb>::new(
-        esp_hal_smartled::WS2812_TIMING,
-        rmt.channel0,
-        peripherals.GPIO35,
-        Rate::from_mhz(80),
-    )
-    .unwrap();
-    let _ = led.write([RGB8::default()]);
-
     let mut zero = match stored_zero {
         Some(zero) => {
             line!("zero loaded from flash: raw={}", zero);
@@ -317,7 +325,13 @@ fn main() -> ! {
         }
         None => {
             line!("no zero stored yet: the weight now becomes zero; store one with the Atom button");
-            tare(&mut scale, &delay)
+            loop {
+                if let Some((raw, _)) = read_average(&mut scale, &delay, TARE_SAMPLES, || {}) {
+                    break raw;
+                }
+                let _ = led.write([NO_SCALE_COLOR]);
+                state::update(|s| s.uptime_s = uptime_s());
+            }
         }
     };
 
@@ -346,7 +360,7 @@ fn main() -> ! {
         }
         if state::take_tare_request() {
             line!("zero requested from the web page");
-            zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
+            tare_and_store(&mut scale, &mut nfc, &delay, nvs_base, &mut led, &mut zero);
             last_led = RGB8::default();
             continue;
         }
@@ -437,7 +451,7 @@ fn main() -> ! {
             if ota::open_pending() {
                 open_updates(&delay, &mut led);
             } else {
-                zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
+                tare_and_store(&mut scale, &mut nfc, &delay, nvs_base, &mut led, &mut zero);
             }
             last_led = RGB8::default();
             continue;
@@ -463,22 +477,34 @@ fn main() -> ! {
             let settled = settle_from.is_some_and(|(_, since)| now_ms - since >= SETTLE_MS);
             // A weight that has not settled yet is not written anywhere
             last_reading = Some((grams, if settled { spread_g } else { f32::INFINITY }));
-            let uptime_s = (now_ms / 1000) as u32;
             state::update(|s| {
                 s.weight = Some(grams);
                 s.spread = spread_g;
                 s.settled = settled;
-                s.uptime_s = uptime_s;
-                s.spoolman.configured = settings::spoolman_configured();
+                s.scale_ready = true;
+            });
+        } else {
+            // No sample came through: the last weight says nothing about what is on the plate
+            settle_from = None;
+            last_reading = None;
+            state::update(|s| {
+                s.weight = None;
+                s.spread = 0.0;
+                s.settled = false;
+                s.scale_ready = false;
             });
         }
+        state::update(|s| {
+            s.uptime_s = uptime_s();
+            s.spoolman.configured = settings::spoolman_configured();
+        });
 
         let pressed = scale.button_pressed().unwrap_or(false);
         if pressed && !was_pressed {
             if ota::open_pending() {
                 open_updates(&delay, &mut led);
             } else {
-                zero = tare_and_store(&mut scale, &delay, nvs_base, &mut led);
+                tare_and_store(&mut scale, &mut nfc, &delay, nvs_base, &mut led, &mut zero);
             }
             last_led = RGB8::default();
         }
@@ -491,6 +517,8 @@ fn main() -> ! {
         let desired_led = if ota::open_pending() {
             // Blue blinks while the button is to open updates
             if (ota::now_ms() / 500) % 2 == 0 { RGB8::new(0, 0, 45) } else { RGB8::default() }
+        } else if reading.is_none() {
+            NO_SCALE_COLOR
         } else {
             status_led_color(state::ip().is_some(), tag_uid.is_some(), spool.is_some())
         };
@@ -815,8 +843,8 @@ fn still_there(nfc: &mut Nfc<'_, '_>, uid: &Uid) -> bool {
     (0..WRITE_TRIES).any(|_| nfc.inventory().ok().flatten().as_ref() == Some(uid))
 }
 
-/// Writes the whole tag anew from the fields of the form; returns the filament the
-/// tag holds now.
+/// Writes the form to the tag, as changes to what it holds or anew; returns the filament
+/// the tag holds now.
 fn program_tag(nfc: &mut Nfc<'_, '_>, uid: Option<&Uid>, program: &ProgramRequest) -> Result<f32, &'static str> {
     if uid != Some(&program.uid) || !still_there(nfc, &program.uid) {
         return Err("tag_gone");
@@ -830,22 +858,40 @@ fn program_tag(nfc: &mut Nfc<'_, '_>, uid: Option<&Uid>, program: &ProgramReques
     if info.block_size == 0 || size > TAG_MEMORY_MAX || info.blocks > 256 {
         return Err("read_failed");
     }
-    let memory = openprinttag::encode_nfcv(size, &program.main, &program.aux).map_err(|e| {
-        line!("OPT: cannot build the tag: {}", e);
-        "does_not_fit"
-    })?;
     let mut original = [0u8; TAG_MEMORY_MAX];
     nfc.read_memory(uid, &info, &mut original).map_err(|e| {
         line!("NFC: memory read failed: {:?}", e);
         "read_failed"
     })?;
-    if Tag::from_nfcv(&original[..size]).ok().is_some_and(|t| is_write_protected(&t)) {
+    let original = &original[..size];
+    let tag = Tag::from_nfcv(original).ok();
+    if tag.as_ref().is_some_and(is_write_protected) {
         line!("OPT: tag is write-protected, refusing to overwrite main region");
         return Err("write_protected");
     }
-    write_blocks(nfc, uid, &info, &original[..size], &memory, 0..size)?;
+    let memory = match tag.filter(|t| program.keep && !t.main.region.corrupt) {
+        Some(tag) => {
+            let (main, aux) = program.data.changes(&tag);
+            line!("OPT: {} main and {} aux fields change", main.len(), aux.len());
+            let mut memory = original.to_vec();
+            openprinttag::update_nfcv(&mut memory, &main, &aux).map(|()| memory)
+        }
+        None => {
+            let (main, aux) = program.data.fields();
+            openprinttag::encode_nfcv(size, &main, &aux)
+        }
+    }
+    .map_err(|e| {
+        line!("OPT: cannot build the tag: {}", e);
+        match e {
+            openprinttag::Error::NoAuxRegion => "no_aux",
+            openprinttag::Error::AuxRegionFull => "aux_full",
+            _ => "does_not_fit",
+        }
+    })?;
+    write_blocks(nfc, uid, &info, original, &memory, 0..size)?;
     let remaining = Tag::from_nfcv(&memory).ok().and_then(|t| t.remaining_weight()).map(|r| r as f32);
-    line!("OPT: tag written anew");
+    line!("OPT: tag written");
     Ok(remaining.unwrap_or(0.0))
 }
 
@@ -1068,15 +1114,23 @@ fn report_nfc(id: u8) {
     }
 }
 
-/// The current raw value becomes zero.
-fn tare(scale: &mut Scale<'_, '_>, delay: &Delay) -> i32 {
-    loop {
-        if let Some((raw, _)) = read_average(scale, delay, TARE_SAMPLES, || {}) {
-            line!("zero set at raw={}", raw);
-            return raw;
+/// The raw value for a new zero, once a reading is steady enough.
+fn tare(scale: &mut Scale<'_, '_>, delay: &Delay) -> Result<i32, &'static str> {
+    let mut reason = "no_scale";
+    for _ in 0..TARE_TRIES {
+        match read_average(scale, delay, TARE_SAMPLES, || {}) {
+            Some((raw, spread)) if spread as f32 / settings::counts_per_gram().abs() <= WRITE_STEADY_G => {
+                return Ok(raw);
+            }
+            Some(_) => reason = "unsteady",
+            None => reason = "no_scale",
         }
     }
+    Err(reason)
 }
+
+/// The scale unit was not found or does not answer.
+const NO_SCALE_COLOR: RGB8 = RGB8::new(24, 0, 0);
 
 /// Subtle steady status colour on the Atom's RGB LED (visible outside the spool).
 fn status_led_color(online: bool, has_tag: bool, has_opt: bool) -> RGB8 {
@@ -1138,26 +1192,35 @@ fn calibrate_and_store(
     Ok(new_cpg)
 }
 
-/// Sets the zero and stores it in flash; the LED flashes green when it is stored, red when not.
+/// Sets the zero and stores it in flash; the LED flashes green when it is stored, red when
+/// not. With a tag on the plate or an unsteady weight the zero stays: the spool would weigh
+/// nothing from then on, also after a restart.
 fn tare_and_store(
     scale: &mut Scale<'_, '_>,
+    nfc: &mut Nfc<'_, '_>,
     delay: &Delay,
     nvs_base: Option<u32>,
     led: &mut impl SmartLedsWrite<Color = RGB8>,
-) -> i32 {
-    let zero = tare(scale, delay);
-    let stored = store_zero(nvs_base, zero);
-    let uptime_s = (esp_hal::time::Instant::now().duration_since_epoch().as_millis() / 1000) as u32;
-    state::update(|s| s.last_tare = Some((uptime_s, stored)));
-    let color = if stored {
-        line!("zero stored in flash");
-        RGB8::new(0, 45, 0)
-    } else {
-        line!("zero not stored: flash write failed");
-        RGB8::new(45, 0, 0)
+    zero: &mut i32,
+) {
+    let occupied = (0..WRITE_TRIES).any(|_| matches!(nfc.inventory(), Ok(Some(_))));
+    let raw = if occupied { Err("tag_on_plate") } else { tare(scale, delay) };
+    let result = match raw {
+        Ok(raw) => {
+            line!("zero set at raw={}", raw);
+            *zero = raw;
+            if store_zero(nvs_base, raw) { "stored" } else { "flash_failed" }
+        }
+        Err(reason) => reason,
     };
+    line!("zero: {}", result);
+    state::update(|s| s.last_tare = Some((uptime_s(), result)));
+    let color = if result == "stored" { RGB8::new(0, 45, 0) } else { RGB8::new(45, 0, 0) };
     flash_led(led, delay, color, 3);
-    zero
+}
+
+fn uptime_s() -> u32 {
+    (esp_hal::time::Instant::now().duration_since_epoch().as_millis() / 1000) as u32
 }
 
 unsafe extern "C" {

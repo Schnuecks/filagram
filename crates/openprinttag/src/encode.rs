@@ -110,7 +110,7 @@ fn encode_map(fields: &[Field]) -> Vec<u8> {
     out
 }
 
-fn encode_value(out: &mut Vec<u8>, value: &FieldValue) {
+pub(crate) fn encode_value(out: &mut Vec<u8>, value: &FieldValue) {
     match value {
         FieldValue::Bool(b) => out.push(if *b { 0xf5 } else { 0xf4 }),
         FieldValue::Int(n) | FieldValue::Timestamp(n) => encode_int(out, *n),
